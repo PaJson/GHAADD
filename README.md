@@ -81,7 +81,8 @@ GITHUB_PAT=your-github-token
 Notes:
 
 - GMAIL_USER and GMAIL_APP_PASSWORD are required.
-- GITHUB_PAT is optional but strongly recommended.
+- GITHUB_PAT is optional but strongly recommended. A classic token needs no scopes for public repositories.
+- To download your own private repositories the token must be widened: tick the `repo` scope on a classic token (`public_repo` is not enough), or add each repository to a fine-grained token with Contents: Read-only. GitHub answers 404 ("not found") for a private repository the token cannot see, so a missing scope looks like a missing release.
 
 ## Gmail Folder
 
@@ -609,6 +610,8 @@ python -m pyright
 	- Confirm messages are unread and in mailbox.folder.
 - API rate limits or release lookup errors:
 	- Set GITHUB_PAT.
+- Release "not found" for a private repository:
+	- GitHub answers 404 when the token has no access. Give the token the `repo` scope (classic) or add the repository to a fine-grained token (Contents: Read-only). The scopes of an existing token can be changed without regenerating it.
 - Unexpected duplicates:
 	- Keep state.disable_state_persistence set to false.
 - Fallback subject parser warnings:
