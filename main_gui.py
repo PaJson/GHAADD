@@ -2591,7 +2591,7 @@ class CredentialsDialog(tk.Toplevel):
         github.columnconfigure(1, weight=1)
         ttk.Label(
             github,
-            text="A token raises GitHub's request limit from 60 to 5000 an hour. Use a personal access token (classic); it needs no scopes for public repositories.",
+            text="A token raises GitHub's request limit from 60 to 5000 an hour. Use a personal access token (classic); it needs no scopes for public repositories. To download your own private repositories, give the token the \"repo\" scope (or, with a fine-grained token, Contents: Read-only on each of them).",
             foreground=COLOR_MUTED, wraplength=520, justify="left",
         ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
         self.token_entry = ttk.Entry(github, textvariable=self.vars["token"], show="•", width=44)

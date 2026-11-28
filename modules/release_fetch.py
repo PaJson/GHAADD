@@ -145,8 +145,10 @@ def fetch_release(
         raise ReleaseFetchError(f"GitHub could not be asked about {ref.tag} of {ref.repo}: {exc}") from exc
     if not isinstance(data, dict):
         raise ReleaseFetchError(
-            f"Release {ref.tag} of {ref.repo} was not found on GitHub. A draft, a private repository or a tag "
-            "without a release cannot be fetched (or GitHub could not be reached: see the terminal log)."
+            f"Release {ref.tag} of {ref.repo} was not found on GitHub. A draft or a tag without a release cannot "
+            "be fetched. For a private repository, GitHub also answers \"not found\" when the token has no access: "
+            "give the token the `repo` scope (or add the repository to a fine-grained token with Contents: "
+            "Read-only). It may also be that GitHub could not be reached: see the terminal log."
         )
     tag = str(data.get("tag_name") or ref.tag)
     release_type = "Pre-release" if data.get("prerelease") else "Release"
