@@ -53,6 +53,7 @@ class WorkerTestCase(unittest.TestCase):
         db_path = os.path.join(self.root, "state.db")
         self.dry_run = False
         self.commit = "aaa1111"  # what the fake GitHub currently reports for every tag (None = unavailable)
+        self.commit_reason = "http_500"  # why it is unavailable (http_404/http_422 = the tag is gone: no warning)
         self.release_data = None  # what get_release_data returns
         self.download_results: list = []
         self.notifications: list = []
@@ -62,7 +63,7 @@ class WorkerTestCase(unittest.TestCase):
 
         def commit_hash(repo: Any, tag: Any, token: Any, include_reason: bool = False) -> Any:
             if self.commit is None:
-                return (None, "http_404") if include_reason else None
+                return (None, self.commit_reason) if include_reason else None
             return (self.commit, None) if include_reason else self.commit
 
         def download(repo: Any, tag: Any, release_type: Any, include_stats: bool = False) -> Any:
@@ -461,6 +462,14 @@ class ProcessQueueTests(WorkerTestCase):
         self.assertEqual(len(self.calls["download"]), 1)
         self.assertEqual(self.row(job_id)["expected_commit"], "aaa1111")  # the earlier baseline is kept
 
+    def test_a_commit_that_does_not_resolve_stores_no_warning(self) -> None:
+        self.job()
+        self.commit = None
+        self.commit_reason = "http_422"
+        self.process()
+        self.assertNotIn("API", self.warning_kinds())
+        self.assertEqual(len(self.calls["download"]), 1)
+
     def test_a_vanished_release_keeps_being_rechecked_until_the_plan_is_complete(self) -> None:
         job_id = self.job()
         self.download_results = [download_result("SKIP", 0, 0, 0, skip_reason="release_not_found")]
@@ -723,6 +732,28 @@ class FinalizeStagedFolderTests(WorkerTestCase):
             self.assertIsNone(self.quietly(queue_worker._finalize_staged_release_folder, self.staged_dir(), REPO, "v1"))
         self.assertEqual(self.warning_kinds(), ["MOVE"])
         self.assertEqual(self.calls["completed_logs"], [])
+
+
+class UnresolvedCommitTests(unittest.TestCase):
+    def report(self, reason: Optional[str]) -> tuple[str, list[tuple[str, str]]]:
+        warnings: list[tuple[str, str]] = []
+        with mock.patch.object(queue_worker, "log_warning", lambda kind, message: warnings.append((kind, message))):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                queue_worker._report_unresolved_commit(REPO, "v1", "abc1234", reason)
+        return output.getvalue(), warnings
+
+    def test_a_tag_that_does_not_resolve_is_an_info_line_without_a_stored_warning(self) -> None:
+        for reason in ("http_404", "http_422"):
+            printed, warnings = self.report(reason)
+            self.assertIn("does not resolve", printed)
+            self.assertNotIn("⚠️", printed)
+            self.assertEqual(warnings, [])
+
+    def test_any_other_reason_is_still_an_api_warning(self) -> None:
+        for reason in ("http_500", "missing_sha", "request_exception:Timeout", None):
+            printed, warnings = self.report(reason)
+            self.assertIn("⚠️ Could not resolve current commit hash", printed)
+            self.assertEqual([kind for kind, _ in warnings], ["API"])
 
 
 if __name__ == "__main__":

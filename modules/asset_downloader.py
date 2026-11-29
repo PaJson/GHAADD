@@ -956,7 +956,7 @@ def get_release_data(repo: str, tag: str) -> Any | None:
     if response.status_code == 200:
         return response.json()
     if response.status_code == 404:
-        print(f"   ⚠️ Release tag {tag} not found yet on GitHub.")
+        print(f"   ⚠️ Release tag {tag} not found on GitHub.")
         return None
 
     print(f"   ❌ API Error ({response.status_code}): {response.text[:300]}")
@@ -1135,7 +1135,7 @@ def download_all_assets(
                 continue
             break
 
-        print(f"   ⏭️ Skipping {repo} ({tag}): Release no longer exists.")
+        print(f"   ⏭️ Skipping {repo} ({tag}): GitHub has no release for this tag.")
         return _build_download_result(
             "SKIP",
             downloaded_count,
