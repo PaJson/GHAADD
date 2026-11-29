@@ -19,6 +19,7 @@ WARNING_TYPES: tuple[tuple[str, str], ...] = (
     ("SUPERSEDE_MOVE", "An incomplete, superseded staging folder could not be moved."),
     ("SUPERSEDE_FINALIZE", "A release that a newer one replaced was finalized with the files it already had."),
     ("PREMATURE_FINALIZE", "A release disappeared from GitHub before its re-checks finished, so it was finalized as it was."),
+    ("NOTHING_DOWNLOADED", "A release was never found on GitHub and no file was ever downloaded for it; the job was closed with no files."),
     ("FOLDER_RENAMED", "A release's staging folder changed between attempts (title edited upstream); the old folder was left behind."),
     ("FOLDER_SIZE", "The size of a finished release folder could not be recorded (only the statistics miss it)."),
     ("FOLDER_RENAMED_MOVE", "...and the old staging folder could not be moved to the Partial folder."),

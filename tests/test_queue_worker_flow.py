@@ -502,6 +502,25 @@ class ProcessQueueTests(WorkerTestCase):
         self.assertEqual(len(self.calls["partial_logs"]), 1)
         self.assertNotIn("PREMATURE_FINALIZE", self.warning_kinds())
 
+    def test_a_release_that_never_had_a_file_ends_with_a_warning(self) -> None:
+        job_id = self.job()
+        self.at_attempt(job_id, 2)  # the last attempt of the plan, and no earlier check ever saw a file
+        self.download_results = [download_result("SKIP", 0, 0, 0, skip_reason="release_not_found")]
+
+        self.process()
+
+        row = self.row(job_id)
+        self.assertEqual((row["status"], row["total_items"]), ("COMPLETED", 0))
+        self.assertIn("NOTHING_DOWNLOADED", self.warning_kinds())
+        self.assertNotIn("PREMATURE_FINALIZE", self.warning_kinds())
+
+    def test_a_release_that_vanished_after_being_seen_gives_no_nothing_downloaded_warning(self) -> None:
+        job_id = self.job()
+        self.at_attempt(job_id, 2, downloaded=3, skipped=1, total=4, working_dir=self.staged_dir())
+        self.download_results = [download_result("SKIP", 0, 0, 0, skip_reason="release_not_found")]
+        self.process()
+        self.assertNotIn("NOTHING_DOWNLOADED", self.warning_kinds())
+
     def test_a_pause_stops_before_the_next_job_and_leaves_it_due(self) -> None:
         _first, second = self.job(tag="a"), self.job(tag="b")
         checks = iter([False, True])
