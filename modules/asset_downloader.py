@@ -979,10 +979,19 @@ def _api_asset_fallback(api_asset_urls: Dict[str, str], item_key: str, current_u
     return None
 
 
+ATTESTATION_UNREACHABLE_NOTE = (
+    "   ℹ️ No attestation lookup: github.com answered 404 (a private repository? its release page does not accept "
+    "a token). Continuing without it."
+)
+ATTESTATION_NOT_FOUND_NOTE = "   ℹ️ No attestation lookup: the release page answered 404. Continuing without it."
+
+
 def get_release_attestation_url(release_data: Dict[str, Any], headers: Dict[str, str]) -> str | None:
     """Return the release attestation download URL from the expanded assets page.
 
-    GitHub exposes this link in expanded-assets HTML, not in release JSON.
+    GitHub exposes this link in expanded-assets HTML, not in release JSON. That is a github.com web page, which
+    does not accept a token: for a private repository it answers 404 (not an error, just not reachable), so that
+    case is a note and returns None instead of a failed lookup.
     """
     release_page_url = release_data.get("html_url")
     if not release_page_url:
@@ -990,6 +999,9 @@ def get_release_attestation_url(release_data: Dict[str, Any], headers: Dict[str,
 
     expanded_assets_url = release_page_url.replace("/releases/tag/", "/releases/expanded_assets/")
     response = _get_with_retries(expanded_assets_url, headers, "lookup of the attestation")
+    if response.status_code == 404:
+        print(ATTESTATION_UNREACHABLE_NOTE if GITHUB_TOKEN else ATTESTATION_NOT_FOUND_NOTE)
+        return None
     response.raise_for_status()
 
     match = re.search(r'href="([^"]+/attestations/[^"]+/download)"', response.text)

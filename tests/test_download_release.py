@@ -831,6 +831,16 @@ class PrivateRepositoryTests(DownloadTestCase):
         self.assertTrue(api_headers)
         self.assertTrue(all(headers == {"Accept": "application/octet-stream"} for headers in api_headers))
 
+    def test_a_404_on_the_release_page_is_a_note_not_a_warning(self) -> None:
+        self.github.expanded_failures = [404]
+        with mock.patch.object(asset_downloader, "GITHUB_TOKEN", "tok"):
+            result = self.run_download()
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertIn("No attestation lookup", self.output)
+        self.assertIn("private repository", self.output)
+        self.assertNotIn("Attestation lookup failed", self.output)
+        self.assertEqual(self.sleeps, [])
+
     def test_without_a_token_a_404_stays_a_failure(self) -> None:
         self.github.private = True
         result = self.run_download()
