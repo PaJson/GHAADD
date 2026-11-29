@@ -46,6 +46,15 @@ class TailUpdate:
     changed_file: bool = False
 
 
+def view_at_bottom(last_visible_line: int, total_lines: int) -> bool:
+    """Return True when the newest line is in view (or the text is empty), judged in lines.
+
+    The scrollbar fraction cannot say this: with thousands of lines, 0.1% is several lines, so a view scrolled
+    up by one wheel notch still looked "at the bottom" and Follow stayed on.
+    """
+    return last_visible_line >= total_lines
+
+
 def line_level(line: str) -> Optional[str]:
     """Classify a log line for colouring: "error", "warning" or None."""
     if any(marker in line for marker in _ERROR_MARKERS):

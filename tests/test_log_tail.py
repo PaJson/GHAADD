@@ -330,5 +330,15 @@ class LineLevelTests(unittest.TestCase):
         self.assertIsNone(line_level("=== Poll cycle 3 @ 2026-10-06 12:00:00 ==="))
 
 
+class ViewAtBottomTests(unittest.TestCase):
+    def test_the_last_line_in_view_is_the_bottom(self) -> None:
+        self.assertTrue(log_tail.view_at_bottom(5000, 5000))
+        self.assertTrue(log_tail.view_at_bottom(1, 1))  # a text that fits, or an empty one
+
+    def test_one_line_up_is_no_longer_the_bottom_however_long_the_text(self) -> None:
+        for total in (60, 5000, 100000):
+            self.assertFalse(log_tail.view_at_bottom(total - 1, total))
+
+
 if __name__ == "__main__":
     unittest.main()
