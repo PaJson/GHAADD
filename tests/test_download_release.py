@@ -25,6 +25,7 @@ from modules import asset_downloader, config_manager, db_manager, mapping_manage
 REPO = "owner/app"
 TAG = "v1.0"
 BASE = "https://example.invalid"
+API = "https://api.github.com/repos/owner/app/releases/assets"
 LAST_MODIFIED_EPOCH = 1_700_000_000  # 2023-11-14, well before "now"
 
 
@@ -69,9 +70,9 @@ class FakeGitHub:
             "prerelease": False,
             "html_url": f"{BASE}/{REPO}/releases/tag/{TAG}",
             "assets": [
-                {"id": 1, "name": "app.zip", "browser_download_url": f"{BASE}/dl/app.zip", "size": 7,
+                {"id": 1, "name": "app.zip", "browser_download_url": f"{BASE}/dl/app.zip", "url": f"{API}/1", "size": 7,
                  "updated_at": "2026-10-06T13:00:00Z"},
-                {"id": 2, "name": "app.exe", "browser_download_url": f"{BASE}/dl/app.exe", "size": 3,
+                {"id": 2, "name": "app.exe", "browser_download_url": f"{BASE}/dl/app.exe", "url": f"{API}/2", "size": 3,
                  "updated_at": "2026-10-06T13:00:00Z"},
             ],
             "zipball_url": f"{BASE}/dl/source.zip",
@@ -82,6 +83,8 @@ class FakeGitHub:
         self.files = {
             f"{BASE}/dl/app.zip": b"payload",
             f"{BASE}/dl/app.exe": b"exe",
+            f"{API}/1": b"payload",
+            f"{API}/2": b"exe",
             f"{BASE}/dl/source.zip": b"srczip",
             f"{BASE}/dl/source.tar.gz": b"srctgz",
         }
@@ -93,6 +96,8 @@ class FakeGitHub:
         self.expanded_failures: list[Any] = []  # the same for the attestation page
         self.failures_allowed: dict[str, int] = {}  # url -> how many times its failure is served (default: always)
         self.requests: list[tuple[str, str]] = []
+        self.private = False  # a private repository: the github.com download addresses answer 404
+        self.file_request_headers: list[tuple[str, Any]] = []  # url, the headers a file request carried
 
     # --- API (requests.get) -------------------------------------------------------------
     def api_get(self, url: Any, headers: Any = None, timeout: Any = None, **kwargs: Any) -> Any:
@@ -133,12 +138,16 @@ class FakeGitHub:
 
             def head(self, url: Any, **kwargs: Any) -> Any:
                 github.requests.append(("HEAD", url))
-                if url not in github.files:
+                github.file_request_headers.append((url, kwargs.get("headers")))
+                if url not in github.files or (github.private and url.startswith(f"{BASE}/dl/app")):
                     return FakeResponse(404)
                 return FakeResponse(200, headers=github.headers_for(url))
 
             def get(self, url: Any, **kwargs: Any) -> Any:
                 github.requests.append(("GET", url))
+                github.file_request_headers.append((url, kwargs.get("headers")))
+                if url not in github.files or (github.private and url.startswith(f"{BASE}/dl/app")):
+                    return FakeResponse(404)
                 errors = github.get_errors.get(url)
                 if errors:
                     raise errors.pop(0)
@@ -796,6 +805,45 @@ class HeaderFallbackTests(DownloadTestCase):
         result = self.run_download()
         self.assertEqual(result["status"], "FAILED")
         self.assertFalse([name for name in self.files_in_release_dir() if name.endswith(".part")])
+
+
+class PrivateRepositoryTests(DownloadTestCase):
+    def api_urls_asked(self) -> list[str]:
+        return [url for _, url in self.github.requests if url.startswith(API)]
+
+    def test_a_public_repository_never_touches_the_api_address(self) -> None:
+        with mock.patch.object(asset_downloader, "GITHUB_TOKEN", "tok"):
+            result = self.run_download()
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertEqual(self.api_urls_asked(), [])
+        self.assertTrue(all(headers is None for _, headers in self.github.file_request_headers))
+
+    def test_a_404_on_the_download_address_falls_back_to_the_api_address_with_a_token(self) -> None:
+        self.github.private = True
+        with mock.patch.object(asset_downloader, "GITHUB_TOKEN", "tok"):
+            result = self.run_download()
+        self.assertEqual(result["status"], "SUCCESS")
+        self.assertIn("app.zip", self.files_in_release_dir())
+        with open(os.path.join(self.release_dir, "app.zip"), "rb") as handle:
+            self.assertEqual(handle.read(), b"payload")
+        self.assertIn("GitHub API address", self.output)
+        api_headers = [headers for url, headers in self.github.file_request_headers if url.startswith(API)]
+        self.assertTrue(api_headers)
+        self.assertTrue(all(headers == {"Accept": "application/octet-stream"} for headers in api_headers))
+
+    def test_without_a_token_a_404_stays_a_failure(self) -> None:
+        self.github.private = True
+        result = self.run_download()
+        self.assertEqual(result["status"], "FAILED")
+        self.assertEqual(self.api_urls_asked(), [])
+
+    def test_the_fallback_is_tried_once_per_file(self) -> None:
+        self.github.private = True
+        self.github.files.pop(f"{API}/1")  # the API address does not know the file either
+        with mock.patch.object(asset_downloader, "GITHUB_TOKEN", "tok"):
+            self.run_download()
+        asked = [url for method, url in self.github.requests if method == "GET" and url == f"{API}/1"]
+        self.assertLessEqual(len(asked), 1)
 
 
 class DryRunTests(DownloadTestCase):

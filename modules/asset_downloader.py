@@ -963,6 +963,22 @@ def get_release_data(repo: str, tag: str) -> Any | None:
     raise ReleaseLookupError(f"GitHub answered the lookup of release {tag} with HTTP {response.status_code}.")
 
 
+API_ASSET_HEADERS = {"Accept": "application/octet-stream"}  # asks the API address for the file, not its JSON
+API_FALLBACK_NOTE = "   🔐 github.com answered 404 (a private repository?): using the GitHub API address for this file."
+
+
+def _api_asset_fallback(api_asset_urls: Dict[str, str], item_key: str, current_url: str) -> Optional[str]:
+    """Return the API address to retry an asset with after a 404, or None when there is no use in trying.
+
+    A private repository's github.com download address answers 404 even to a valid token; the API address of the
+    asset (asked for the raw file) accepts it. Needs a token, and is tried only once per file.
+    """
+    api_url = api_asset_urls.get(item_key)
+    if GITHUB_TOKEN and api_url and api_url != current_url:
+        return api_url
+    return None
+
+
 def get_release_attestation_url(release_data: Dict[str, Any], headers: Dict[str, str]) -> str | None:
     """Return the release attestation download URL from the expanded assets page.
 
@@ -1127,7 +1143,10 @@ def download_all_assets(
 
     repo_name = repo.split('/')[-1]
     download_queue: list[ReleaseAssetQueueItem] = []
+    api_asset_urls: Dict[str, str] = {}  # item key -> API address of the asset, the way in for a private repository
     for asset in release_data.get("assets", []):
+        if asset.get("url"):
+            api_asset_urls[f"asset:{asset['id']}"] = asset["url"]
         download_queue.append({
             "key": f"asset:{asset['id']}",
             "name": asset["name"],
@@ -1273,6 +1292,7 @@ def download_all_assets(
                 expected_signature = build_expected_signature(item)
                 file_name = item["name"]
                 download_url = item["url"]
+                file_headers: Optional[Dict[str, str]] = None  # only set once the API address is used for this file
 
                 if file_name is not None and is_source_item:
                     # The name GitHub gives the archive of the release page; the queue's name is the fallback.
@@ -1311,6 +1331,13 @@ def download_all_assets(
                 if file_name is not None:
                     try:
                         head_response = session.head(download_url, allow_redirects=True, timeout=(10, 30))
+                        api_url = _api_asset_fallback(api_asset_urls, item_key, download_url) if (
+                            head_response.status_code == 404) else None
+                        if api_url:
+                            download_url, file_headers = api_url, dict(API_ASSET_HEADERS)
+                            print(API_FALLBACK_NOTE)
+                            head_response = session.head(
+                                download_url, allow_redirects=True, timeout=(10, 30), headers=file_headers)
                         head_response.raise_for_status()
 
                         remote_size = None
@@ -1371,7 +1398,8 @@ def download_all_assets(
                 for download_attempt in range(1, max_file_tries + 1):
                     temp_file_path = None
                     try:
-                        with session.get(download_url, stream=True, timeout=(10, 60)) as response:
+                        with session.get(
+                                download_url, stream=True, timeout=(10, 60), headers=file_headers) as response:
                             response.raise_for_status()
 
                             if file_name is None:
@@ -1493,6 +1521,13 @@ def download_all_assets(
                     except HTTPError as error:
                         if temp_file_path and os.path.exists(temp_file_path):
                             os.remove(temp_file_path)
+                        api_url = _api_asset_fallback(api_asset_urls, item_key, download_url) if (
+                            error.response is not None and error.response.status_code == 404) else None
+                        if api_url:
+                            # A private repository: github.com answers 404 to the token, the API address does not.
+                            download_url, file_headers = api_url, dict(API_ASSET_HEADERS)
+                            print(API_FALLBACK_NOTE)
+                            continue
                         status = _retryable_http_status(error)
                         if status is None:
                             print(f"   ❌ Request error while downloading {file_name or 'attestation'}: {error}")
