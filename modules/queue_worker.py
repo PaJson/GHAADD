@@ -423,6 +423,14 @@ def _finalize_terminal_skip_job(
                 _record_folder_size(connection, int(row["id"]), partial_dir)
                 print(f"   📁 Moved incomplete artifacts to {_PARTIAL_LABEL}: {partial_dir}")
                 log_partial_move(repo, tag, commit, partial_dir)
+    elif total_items == 0:
+        # No earlier check ever saw a file: the job ends with nothing, which must not be silent.
+        nothing_message = (
+            f"Release/tag {tag} for {repo} was not found on GitHub and no file was ever downloaded for it "
+            "(never published, or deleted before the first check); the job was closed with no files."
+        )
+        print(f"   ⚠️ {nothing_message}")
+        log_warning("NOTHING_DOWNLOADED", nothing_message)
 
     return downloaded_count, skipped_count, total_items
 
