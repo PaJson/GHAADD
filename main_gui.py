@@ -1424,11 +1424,17 @@ class TerminalLogTab(ttk.Frame):
         scrollbar.set(first, last)
         if self._updating:
             return
-        at_bottom = float(last) >= 0.999
+        at_bottom = self._at_bottom()
         if time.monotonic() - self._user_input_at <= self.USER_SCROLL_WINDOW_SECONDS:
             self.follow_var.set(at_bottom)
         elif self.follow_var.get() and not at_bottom:
             self.after_idle(self._follow_end)
+
+    def _at_bottom(self) -> bool:
+        """Return True when the newest line is in view, counted in lines (see log_tail.view_at_bottom)."""
+        last_visible = int(self.text.index(f"@0,{max(0, self.text.winfo_height() - 1)}").split(".")[0])
+        total = int(self.text.index("end-1c").split(".")[0])
+        return log_tail.view_at_bottom(last_visible, total)
 
     def _follow_end(self) -> None:
         """Scroll to the newest line while "follow" is on."""
