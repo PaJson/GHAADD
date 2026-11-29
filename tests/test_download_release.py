@@ -249,7 +249,8 @@ class GitHubLookupTests(DownloadTestCase):
         self.github.release_status = 404
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertIsNone(asset_downloader.get_release_data(REPO, TAG))
-        self.assertIn("not found yet", output.getvalue())
+        self.assertIn("not found on GitHub", output.getvalue())
+        self.assertNotIn("yet", output.getvalue())
 
     def test_a_server_error_is_retried_and_then_the_release_is_returned(self) -> None:
         self.github.release_failures = [504, 503]

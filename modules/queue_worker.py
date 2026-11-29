@@ -526,6 +526,27 @@ def get_current_commit_hash(
         return (None, reason) if include_reason else None
 
 
+TAG_DOES_NOT_RESOLVE_REASONS = frozenset({"http_404", "http_422"})  # GitHub's answers for a tag it no longer has
+
+
+def _report_unresolved_commit(repo: str, tag: str, expected_commit: Optional[str], reason: Optional[str]) -> None:
+    """Say that the commit hash could not be read: an info line when the tag is gone, else an API warning.
+
+    A tag that does not resolve (404/422) is the same event as the release lookup's 404 right after it, and
+    usually a rolling build that was replaced, so it is not worth a stored warning.
+    """
+    if reason in TAG_DOES_NOT_RESOLVE_REASONS:
+        print(f"   ℹ️ No commit hash for {repo} @ {tag}: the tag does not resolve on GitHub ({reason}).")
+        return
+    warning_message = (
+        f"Could not resolve current commit hash from GitHub API for {repo} @ {tag} "
+        f"(expected_commit={expected_commit or 'unknown'}, "
+        f"reason={reason or 'unavailable'})."
+    )
+    print(f"   ⚠️ {warning_message}")
+    log_warning("API", warning_message)
+
+
 def _empty_ingest_cycle_stats() -> IngestCycleStats:
     """Return a zeroed ingest-cycle stats payload."""
     return {
@@ -970,13 +991,7 @@ def process_selected_pending_jobs(connection: sqlite3.Connection, github_token: 
         elif current_commit:
             print(f"   ℹ️ Commit baseline discovered: {current_commit}")
         else:
-            warning_message = (
-                f"Could not resolve current commit hash from GitHub API for {repo} @ {tag} "
-                f"(expected_commit={expected_commit or 'unknown'}, "
-                f"reason={current_commit_reason or 'unavailable'})."
-            )
-            print(f"   ⚠️ {warning_message}")
-            log_warning("API", warning_message)
+            _report_unresolved_commit(repo, tag, expected_commit, current_commit_reason)
 
         previous_working_dir = str(row["working_dir"] or "").strip() or None
 
@@ -1321,13 +1336,7 @@ def _process_queue_once(
         elif current_commit:
             print(f"   ℹ️ Commit baseline discovered: {current_commit}")
         else:
-            warning_message = (
-                f"Could not resolve current commit hash from GitHub API for {repo} @ {tag} "
-                f"(expected_commit={expected_commit or 'unknown'}, "
-                f"reason={current_commit_reason or 'unavailable'})."
-            )
-            print(f"   ⚠️ {warning_message}")
-            log_warning("API", warning_message)
+            _report_unresolved_commit(repo, tag, expected_commit, current_commit_reason)
 
         previous_working_dir = str(job["working_dir"] or "").strip() or None
 
@@ -1401,9 +1410,9 @@ def _process_queue_once(
                 save_job_skip_details(connection, job_id, current_attempt_count, skipped_items)
             if is_terminal_skip:
                 print(
-                    "   ⏳ Release/tag not found yet; keeping job PENDING and re-checking "
+                    "   ⏳ Release/tag not found on GitHub; keeping job PENDING and re-checking "
                     f"per the full re-check schedule instead of completing immediately "
-                    f"(attempt={current_attempt_count})."
+                    f"(attempt={current_attempt_count} of {len(retry_intervals_minutes)})."
                 )
             print(
                 f"   🔄 Re-check scheduled in {remaining_minutes} minute(s) "
