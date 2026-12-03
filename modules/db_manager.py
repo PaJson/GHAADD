@@ -4,7 +4,7 @@ import re
 import os
 import sqlite3
 import time
-from typing import Any, Iterable, List, Optional, Sequence
+from typing import Any, Iterable, List, Mapping, Optional, Sequence
 
 STATE_DB_NAME = "state.db"
 
@@ -336,6 +336,38 @@ def set_folder_count(connection: sqlite3.Connection, repo: str, folder_count: in
         (str(repo).strip().lower(), str(repo).strip(), int(folder_count), float(counted_at)),
     )
     connection.commit()
+
+
+def store_folder_counts(connection: sqlite3.Connection, counts: Mapping[str, Optional[int]], counted_at: float) -> None:
+    """Store (or, for None, delete) the folder counts of many repositories in one transaction."""
+    for repo, folder_count in counts.items():
+        key = str(repo).strip().lower()
+        if folder_count is None:
+            connection.execute("DELETE FROM folder_counts WHERE repo_key = ?", (key,))
+        else:
+            connection.execute(
+                """
+                INSERT INTO folder_counts (repo_key, repo, folder_count, counted_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT(repo_key) DO UPDATE SET
+                    repo = excluded.repo, folder_count = excluded.folder_count, counted_at = excluded.counted_at
+                """,
+                (key, str(repo).strip(), int(folder_count), float(counted_at)),
+            )
+    connection.commit()
+
+
+def get_release_types_by_repo(connection: sqlite3.Connection, repo: Optional[str] = None) -> dict[str, set[str]]:
+    """{repo: release types its jobs had} from job_queue (read-only); `repo` limits it to that exact name."""
+    query = "SELECT DISTINCT repo, release_type FROM job_queue WHERE release_type IS NOT NULL AND TRIM(release_type) <> ''"
+    rows = (
+        connection.execute(query + " AND repo = ?", (repo,)).fetchall()
+        if repo is not None
+        else connection.execute(query).fetchall()
+    )
+    found: dict[str, set[str]] = {}
+    for row in rows:
+        found.setdefault(str(row[0]), set()).add(str(row[1]))
+    return found
 
 
 def delete_folder_counts(connection: sqlite3.Connection, keep_repos: Optional[Iterable[str]] = None, repo: Optional[str] = None) -> int:

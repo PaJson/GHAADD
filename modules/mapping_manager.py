@@ -606,13 +606,14 @@ def get_repository_recheck_intervals_minutes(repo: str) -> list[int]:
 
 def get_repository_limit_release_type_folders(repo: str) -> list[str]:
     """Return repository folder names used for destination limit counting overrides."""
-    mapping_entry = get_repository_mapping(repo)
+    return entry_limit_release_type_folders(get_repository_mapping(repo))
+
+
+def entry_limit_release_type_folders(mapping_entry: Optional[dict[str, Any]]) -> list[str]:
+    """Return the `limit_folders` override of an entry already loaded (empty = none)."""
     if not isinstance(mapping_entry, dict):
         return []
-
-    return _normalize_limit_release_type_folders(
-        mapping_entry.get("limit_folders")
-    )
+    return _normalize_limit_release_type_folders(mapping_entry.get("limit_folders"))
 
 
 def get_repository_skiplist(repo: str) -> list[str]:

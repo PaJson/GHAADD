@@ -2,6 +2,7 @@
 
 import datetime
 from contextlib import contextmanager
+import json
 import os
 import re
 import requests
@@ -9,11 +10,13 @@ import shutil
 import time
 from modules.db_manager import (
     delete_folder_counts,
+    get_release_types_by_repo,
     load_release_state,
     open_database,
     prune_release_state,
     save_state_entry,
     set_folder_count,
+    store_folder_counts,
 )
 from dotenv import load_dotenv
 from modules.dry_run_mode import is_dry_run
@@ -29,6 +32,7 @@ from email.utils import parsedate_tz, mktime_tz
 from modules.lifecycle_logger import clear_limit_warnings, log_relocated_move, log_warning, repos_with_limit_warnings
 from modules.mapping_manager import (
     build_default_folder,
+    entry_limit_release_type_folders,
     get_repository_limit_release_type_folders,
     get_repository_mapping,
     load_mapping,
@@ -116,13 +120,17 @@ def _sanitize_folder_path(folder: str) -> str:
 def _resolve_finalized_base_directory(
     repo: Optional[str],
     default_complete_dir: str,
+    entry: Optional[dict[str, Any]] = None,
 ) -> tuple[str, bool, Optional[str]]:
-    """Return finalization base directory, mapping usage, and optional fallback warning."""
+    """Return finalization base directory, mapping usage, and optional fallback warning.
+
+    `entry` is the repository's mapping entry when the caller has it already (no new read of mapping.json).
+    """
     normalized_repo = str(repo or "").strip()
     if not normalized_repo:
         return default_complete_dir, False, None
 
-    mapping_entry = get_repository_mapping(normalized_repo)
+    mapping_entry = entry if entry is not None else get_repository_mapping(normalized_repo)
     if not isinstance(mapping_entry, dict):
         return default_complete_dir, False, None
 
@@ -161,15 +169,16 @@ def _resolve_repository_limit(repo: Optional[str]) -> int:
     normalized_repo = str(repo or "").strip()
     if not normalized_repo:
         return 0
+    return _entry_limit(get_repository_mapping(normalized_repo))
 
-    mapping_entry = get_repository_mapping(normalized_repo)
+
+def _entry_limit(mapping_entry: Optional[dict[str, Any]]) -> int:
+    """Return the folder limit of a mapping entry already loaded (0 = none or not a positive whole number)."""
     if not isinstance(mapping_entry, dict):
         return 0
-
     limit_value = mapping_entry.get("limit")
     if isinstance(limit_value, int) and not isinstance(limit_value, bool) and limit_value > 0:
         return limit_value
-
     return 0
 
 
@@ -184,52 +193,94 @@ def _count_direct_subdirectories(path: str) -> int:
 
 def _resolve_tracked_release_type_folders(repo: Optional[str]) -> set[str]:
     """Return normalized release-type folder names managed by GHAADD for one repository."""
-    default_tracked_folders = {
-        sanitize_folder_name("Release").lower(),
-        sanitize_folder_name("Pre-release").lower(),
-    }
-
     normalized_repo = str(repo or "").strip()
     if not normalized_repo:
-        return default_tracked_folders
+        return _tracked_release_type_folders([], set())
 
-    configured_release_type_folders = get_repository_limit_release_type_folders(normalized_repo)
+    configured = get_repository_limit_release_type_folders(normalized_repo)
+    if any(isinstance(name, str) and name.strip() for name in configured):
+        return _tracked_release_type_folders(configured, set())
+    return _tracked_release_type_folders([], _load_queued_release_types(normalized_repo).get(normalized_repo, set()))
+
+
+def _tracked_release_type_folders(configured: list[str], queued_types: set[str]) -> set[str]:
+    """Return the folders to count: the `limit_folders` override, else Release + Pre-release + the queued types."""
     configured_tracked_folders = {
         sanitize_folder_name(folder_name).lower()
-        for folder_name in configured_release_type_folders
+        for folder_name in configured
         if isinstance(folder_name, str) and folder_name.strip()
     }
     if configured_tracked_folders:
         return configured_tracked_folders
+    tracked_folders = {sanitize_folder_name("Release").lower(), sanitize_folder_name("Pre-release").lower()}
+    for release_type in queued_types:
+        folder_name = sanitize_folder_name(release_type)
+        if folder_name:
+            tracked_folders.add(folder_name.lower())
+    return tracked_folders
 
-    tracked_folders = set(default_tracked_folders)
 
+def _load_queued_release_types(repo: Optional[str] = None) -> dict[str, set[str]]:
+    """Return {repo: release types seen in job_queue} for one repository or (None) all; {} when state.db fails."""
     state_db = None
     try:
         state_db = open_database()
-        rows = state_db.execute(
-            """
-            SELECT DISTINCT release_type
-            FROM job_queue
-            WHERE repo = ?
-              AND release_type IS NOT NULL
-              AND TRIM(release_type) <> ''
-            """,
-            (normalized_repo,),
-        ).fetchall()
-        for row in rows:
-            folder_name = sanitize_folder_name(str(row["release_type"]))
-            if folder_name:
-                tracked_folders.add(folder_name.lower())
-    except OSError:
-        pass
+        return get_release_types_by_repo(state_db, repo)
     except Exception:
-        pass
+        return {}
     finally:
         if state_db is not None:
             state_db.close()
 
-    return tracked_folders
+
+class _FolderLimitBatch:
+    """One folder-limit check over many repositories: mapping.json is read once by the caller, state.db once.
+
+    Without it every repository read mapping.json four times and opened state.db twice (about 3 s for 213
+    repositories). The release types are loaded on first use; the counts are written by `save()`.
+    """
+
+    def __init__(self, entries: list[dict[str, Any]]) -> None:
+        """Keep the mapping entries the caller loaded (by lower-cased name)."""
+        self.entries = {str(entry.get("repository") or "").strip().lower(): entry for entry in entries}
+        self._queued_types: Optional[dict[str, set[str]]] = None
+        self.counts: dict[str, Optional[int]] = {}
+
+    def entry(self, repo: str) -> Optional[dict[str, Any]]:
+        """Return the mapping entry of a repository (None when it is not mapped)."""
+        return self.entries.get(repo.strip().lower())
+
+    def limit(self, repo: str) -> int:
+        """Return the repository's folder limit (0 = none)."""
+        return _entry_limit(self.entry(repo))
+
+    def tracked(self, repo: str) -> set[str]:
+        """Return the release-type folders to count for a repository (job_queue read once for all of them)."""
+        configured = entry_limit_release_type_folders(self.entry(repo))
+        if any(isinstance(name, str) and name.strip() for name in configured):
+            return _tracked_release_type_folders(configured, set())
+        if self._queued_types is None:
+            self._queued_types = _load_queued_release_types()
+        return _tracked_release_type_folders([], self._queued_types.get(repo.strip(), set()))
+
+    def record(self, repo: Optional[str], count: Optional[int]) -> None:
+        """Remember a count (None removes it) for `save()`."""
+        if repo:
+            self.counts[repo] = count
+
+    def save(self) -> None:
+        """Write every remembered count in one transaction; never raises, no dry-run writes."""
+        if not self.counts or is_dry_run():
+            return
+        connection = None
+        try:
+            connection = open_database()
+            store_folder_counts(connection, self.counts, time.time())
+        except Exception:
+            return
+        finally:
+            if connection is not None:
+                connection.close()
 
 
 def _count_repository_release_folders(
@@ -327,19 +378,20 @@ def clear_all_resolved_limit_warnings() -> int:
     if not warned:
         return 0
     entries = load_mapping().get("repositories", [])
+    batch = _FolderLimitBatch(entries)
     cleared = _drop_warnings_of_unmapped_repositories(warned, entries)
     for entry in entries:
         repo = str(entry.get("repository") or "").strip()
         if not repo or repo.lower() not in warned:
             continue
-        folder_limit = _resolve_repository_limit(repo)
+        folder_limit = batch.limit(repo)
         if folder_limit > 0:
-            base_dir, uses_mapping, _warning = _resolve_finalized_base_directory(repo, "")
+            base_dir, uses_mapping, _warning = _resolve_finalized_base_directory(repo, "", entry=entry)
             if not uses_mapping or not os.path.isdir(base_dir):
                 cleared += _drop_limit_warnings(repo, "its folder cannot be found")
                 continue
-            count = _count_repository_release_folders(base_dir, _resolve_tracked_release_type_folders(repo))
-            _record_folder_count(repo, count)
+            count = _count_repository_release_folders(base_dir, batch.tracked(repo))
+            batch.record(repo, count)
             if count > folder_limit:
                 continue
             reason = f"{count} folder(s), limit {folder_limit}"
@@ -349,6 +401,7 @@ def clear_all_resolved_limit_warnings() -> int:
         if before:
             cleared += before
             print(f"   ✅ {repo} is within its folder limit again ({reason}); cleared {before} old warning(s).")
+    batch.save()
     return cleared
 
 
@@ -385,58 +438,140 @@ def _prune_folder_counts(keep_repos: list[str]) -> None:
             connection.close()
 
 
-def check_folder_limits() -> int:
+# The mapping fields that decide a repository's folder count and limit; a change to any of them is rechecked
+# after the next poll (FolderLimitTracker) instead of at the next full check.
+LIMIT_SETTING_KEYS = ("destination", "folder", "subfolder", "limit", "limit_folders")
+
+
+def limit_settings(entries: list[dict[str, Any]]) -> dict[str, str]:
+    """Return {lower-cased repo: its LIMIT_SETTING_KEYS values as JSON text} for comparing two moments."""
+    return {
+        str(entry.get("repository") or "").strip().lower(): json.dumps(
+            [entry.get(key) for key in LIMIT_SETTING_KEYS], sort_keys=True, default=str
+        )
+        for entry in entries
+        if str(entry.get("repository") or "").strip()
+    }
+
+
+class FolderLimitTracker:
+    """Remember the limit settings of every repository at the last check, so a poll rechecks only what changed.
+
+    A lowered limit, a new destination or a new repository then shows up after one poll instead of at the next
+    full check. Folders added or removed by hand still need the full check: nothing in mapping.json changes then.
+    """
+
+    def __init__(self) -> None:
+        """Start with nothing remembered: `changed()` finds nothing until the first full check."""
+        self._seen: Optional[dict[str, str]] = None
+
+    def remember(self, entries: list[dict[str, Any]]) -> None:
+        """Take the settings the check just used as the new reference."""
+        self._seen = limit_settings(entries)
+
+    def changed(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Return the entries whose limit settings differ from the last check (new ones included)."""
+        if self._seen is None:
+            return []
+        seen = self._seen
+        current = limit_settings(entries)
+        return [
+            entry for entry in entries
+            if (name := str(entry.get("repository") or "").strip().lower()) and seen.get(name) != current[name]
+        ]
+
+
+def check_folder_limits(tracker: Optional[FolderLimitTracker] = None) -> int:
     """Periodic check: warn about repositories over their folder limit that have no warning on record yet.
 
     Catches a limit that was set or lowered, or folders added by hand, without waiting for the
     repository's next release. A repository that already has a warning is skipped (no repeats until
-    it is cleared); returns the number of new warnings.
+    it is cleared); returns the number of new warnings. `tracker` remembers the settings checked.
     """
     warned = repos_with_limit_warnings()
-    raised = 0
     entries = load_mapping().get("repositories", [])
     _prune_folder_counts([str(entry.get("repository") or "") for entry in entries])
     _drop_warnings_of_unmapped_repositories(warned, entries)
-    for entry in entries:
+    raised = _check_entries(entries, entries, warned)
+    if tracker is not None:
+        tracker.remember(entries)
+    return raised
+
+
+def check_changed_folder_limits(tracker: FolderLimitTracker) -> int:
+    """Recheck only the repositories whose limit settings changed since the last check; return the new warnings.
+
+    Run after every poll; reads mapping.json once and touches no folder when nothing changed.
+    """
+    entries = load_mapping().get("repositories", [])
+    changed = tracker.changed(entries)
+    if not changed:
+        return 0
+    names = [str(entry.get("repository") or "").strip() for entry in changed]
+    shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+    print(f"🔎 Folder limit settings changed: rechecking {shown}.")
+    raised = _check_entries(changed, entries, repos_with_limit_warnings())
+    tracker.remember(entries)
+    return raised
+
+
+def _check_entries(selected: list[dict[str, Any]], entries: list[dict[str, Any]], warned: set[str]) -> int:
+    """Count and warn for the `selected` entries, with state.db read once and the counts written once."""
+    batch = _FolderLimitBatch(entries)
+    raised = 0
+    for entry in selected:
         repo = str(entry.get("repository") or "").strip()
         if not repo:
             continue
-        if _resolve_repository_limit(repo) <= 0:
-            _record_folder_count(repo, None)
+        folder_limit = batch.limit(repo)
+        if folder_limit <= 0:
+            batch.record(repo, None)
             if repo.lower() in warned:
                 _clear_resolved_limit_warnings(repo, "its limit is switched off")
             continue
-        base_dir, uses_mapping, _warning = _resolve_finalized_base_directory(repo, "")
+        base_dir, uses_mapping, _warning = _resolve_finalized_base_directory(repo, "", entry=entry)
         if not uses_mapping or not os.path.isdir(base_dir):
             if repo.lower() in warned:  # nothing to count: the warning returns when the folder does and is still over
                 _drop_limit_warnings(repo, "its folder cannot be found")
             continue
         if repo.lower() in warned:  # already on record: no second warning, but refresh the count / clear it
-            count = _count_repository_release_folders(base_dir, _resolve_tracked_release_type_folders(repo))
-            _record_folder_count(repo, count)
-            if count <= _resolve_repository_limit(repo):
-                _clear_resolved_limit_warnings(repo, f"{count} folder(s), limit {_resolve_repository_limit(repo)}")
+            count = _count_repository_release_folders(base_dir, batch.tracked(repo))
+            batch.record(repo, count)
+            if count <= folder_limit:
+                _clear_resolved_limit_warnings(repo, f"{count} folder(s), limit {folder_limit}")
         else:
-            raised += _warn_if_destination_limit_exceeded(repo, base_dir)  # also records the count
+            raised += _warn_if_destination_limit_exceeded(repo, base_dir, batch=batch)  # also records the count
+    batch.save()
     return raised
 
 
-def _warn_if_destination_limit_exceeded(repo: Optional[str], repo_destination_root: str) -> int:
-    """Emit warning when repository destination exceeds configured folder limit (returns 1 if it did)."""
-    folder_limit = _resolve_repository_limit(repo)
+def _warn_if_destination_limit_exceeded(
+    repo: Optional[str], repo_destination_root: str, batch: Optional[_FolderLimitBatch] = None,
+) -> int:
+    """Emit warning when repository destination exceeds configured folder limit (returns 1 if it did).
+
+    With `batch` (a check over many repositories) the settings come from it and the count is written by it;
+    the caller then knows the repository has no warning on record, so there is nothing to clear.
+    """
+    folder_limit = batch.limit(repo or "") if batch is not None else _resolve_repository_limit(repo)
+    record = batch.record if batch is not None else _record_folder_count
     if folder_limit <= 0:
-        _record_folder_count(repo, None)
-        _clear_resolved_limit_warnings(repo, "its limit is switched off")
+        record(repo, None)
+        if batch is None:
+            _clear_resolved_limit_warnings(repo, "its limit is switched off")
         return 0
 
-    tracked_release_type_folders = _resolve_tracked_release_type_folders(repo)
+    tracked_release_type_folders = (
+        batch.tracked(repo or "") if batch is not None else _resolve_tracked_release_type_folders(repo)
+    )
     release_folder_count = _count_repository_release_folders(
         repo_destination_root,
         tracked_release_type_folders,
     )
-    _record_folder_count(repo, release_folder_count)
+    record(repo, release_folder_count)
     if release_folder_count <= folder_limit:
-        _clear_resolved_limit_warnings(repo, f"{release_folder_count} folder(s), limit {folder_limit}")
+        if batch is None:
+            _clear_resolved_limit_warnings(repo, f"{release_folder_count} folder(s), limit {folder_limit}")
         return 0
 
     repo_label = str(repo or "unknown")
