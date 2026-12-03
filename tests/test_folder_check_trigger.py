@@ -26,12 +26,14 @@ class FolderCheckTriggerTests(unittest.TestCase):
         db_path = os.path.join(self._temp_dir.name, "state.db")
         self.destinations = mock.Mock(return_value=0)
         self.limits = mock.Mock(return_value=0)
+        self.changed = mock.Mock(return_value=0)
         for patcher in (
             mock.patch.object(db_manager, "get_state_db_path", lambda: db_path),
             mock.patch.object(main, "update_daemon_status"),
             mock.patch.object(main, "is_dry_run", lambda: False),
             mock.patch.object(main, "warn_about_missing_mapped_destinations", self.destinations),
             mock.patch.object(main, "check_folder_limits", self.limits),
+            mock.patch.object(main, "check_changed_folder_limits", self.changed),
             mock.patch.object(main, "clear_all_resolved_limit_warnings"),
             mock.patch.object(main, "run_scheduled_backup", lambda: None),  # never write a real backup
             # Never the real config.json: with the viewer switched on there, the loop would send to the real viewer.
@@ -86,12 +88,40 @@ class FolderCheckTriggerTests(unittest.TestCase):
 
         self.assertEqual(self.limits.call_count, 3)  # at start, after poll 2 and after poll 4
         self.assertEqual(self.destinations.call_count, 3)
+        self.assertEqual(self.changed.call_count, 4)  # changed limit settings: after every finished poll
+
+    def test_the_full_check_and_the_changed_settings_check_share_one_tracker(self) -> None:
+        cycle, _ = self.stop_after(1)
+        self.run_loop(10, cycle)
+        (tracker,), _ = self.limits.call_args
+        (same,), _ = self.changed.call_args
+        self.assertIs(tracker, same)
+        self.assertIsInstance(tracker, main.FolderLimitTracker)
+
+    def test_a_failing_changed_settings_check_does_not_stop_the_daemon(self) -> None:
+        self.changed.side_effect = RuntimeError("boom")
+        polls = []
+
+        def cycle(connection: Any, token: Any, should_pause: Any = None) -> None:
+            polls.append(1)
+            if len(polls) == 2:
+                raise KeyboardInterrupt  # ends the loop (the mocked wait never sees a stop request)
+
+        output = io.StringIO()
+        with mock.patch.object(daemon_control.ControlWatcher, "wait", return_value="elapsed"), \
+                mock.patch.object(main, "get_destination_check_every_n_polls", lambda: 10), \
+                mock.patch.object(main, "run_ingest_and_queue_cycle", cycle), \
+                contextlib.redirect_stdout(output), self.assertRaises(KeyboardInterrupt):
+            main.run_polling_loop(interval_seconds=600, jitter_min_seconds=0, jitter_max_seconds=0)
+        self.assertEqual(len(polls), 2)  # the daemon went on to the second poll
+        self.assertIn("Could not recheck the changed folder limits: boom", output.getvalue())
 
     def test_an_interval_of_zero_switches_the_automatic_checks_off(self) -> None:
         cycle, _ = self.stop_after(1)
         self.run_loop(0, cycle)
         self.limits.assert_not_called()
         self.destinations.assert_not_called()
+        self.changed.assert_not_called()
 
     def test_a_request_during_the_countdown_runs_the_check_and_keeps_waiting(self) -> None:
         # The timers start from inside the first poll, i.e. after the daemon's watcher has taken its baseline:

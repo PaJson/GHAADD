@@ -36,9 +36,11 @@ from modules.daemon_lock import acquire_daemon_lock, update_daemon_status
 from modules.viewer_push import ViewerPusher
 from modules.db_manager import get_next_pending_job, open_database
 from modules.asset_downloader import (
+    check_changed_folder_limits,
     check_folder_limits,
     clear_all_resolved_limit_warnings,
     download_release,
+    FolderLimitTracker,
     short_retry_pauses,
 )
 from modules.dry_run_mode import is_dry_run, set_dry_run
@@ -338,6 +340,8 @@ def run_polling_loop(
             else:
                 print("▶️  Polling resumed.")
 
+    limit_tracker = FolderLimitTracker()  # the limit settings of the last full check, see check_changed_folder_limits
+
     def run_folder_checks(reason: str) -> None:
         """Destinations still there, folder counts and limit warnings (never stops the daemon)."""
         print(f"🔎 Folder check ({reason}): verifying mapped destinations and folder limits...")
@@ -347,7 +351,7 @@ def run_polling_loop(
         except Exception as exc:
             print(f"   ⚠️ Could not verify the mapped destinations: {exc}")
         try:
-            if check_folder_limits() == 0:
+            if check_folder_limits(limit_tracker) == 0:
                 print("   ✅ No new folder-limit warnings.")
         except Exception as exc:
             print(f"   ⚠️ Could not check folder limits: {exc}")
@@ -416,6 +420,11 @@ def run_polling_loop(
                 clear_all_resolved_limit_warnings()  # a cleaned-up folder clears its own warnings
             except Exception as exc:  # housekeeping must never stop the daemon
                 print(f"   ⚠️ Could not re-check folder-limit warnings: {exc}")
+            if destination_check_every_n_polls > 0:  # 0 = no automatic folder checks at all
+                try:
+                    check_changed_folder_limits(limit_tracker)  # a lowered limit shows after one poll, not N
+                except Exception as exc:
+                    print(f"   ⚠️ Could not recheck the changed folder limits: {exc}")
 
             if destination_check_every_n_polls > 0 and cycle % destination_check_every_n_polls == 0:
                 run_folder_checks(f"every {destination_check_every_n_polls} polls")
