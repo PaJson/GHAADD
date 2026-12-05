@@ -105,6 +105,7 @@ class StatusRow:
     kind: str
     message: str
     earlier: int = 0  # older rows of the same repository folded into this one
+    tag: str = ""  # the event's stored tag ("" for warnings before 2.17 and those about no release)
 
 
 @dataclass(frozen=True)
@@ -396,5 +397,6 @@ class StatusTabsModel:
             time=format_event_time(event.get("created_at")),
             repo=repo,
             kind=kind,
+            tag=str(event.get("tag") or ""),
             message=message,
         )

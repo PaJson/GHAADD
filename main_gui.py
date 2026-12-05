@@ -4021,6 +4021,14 @@ class MainWindow(tk.Tk):
         ("kind", "Type", 175, "w", False),
         ("message", "Message", 420, "w", True),
     )
+    # The Warnings tab also shows the release a warning is about (stored since 2.17; empty for older rows).
+    WARNING_COLUMNS: tuple[StatusTab.Column, ...] = (
+        ("time", "Time", 150, "w", False),
+        ("repo", "Repository (owner/repo)", 220, "w", False),
+        ("tag", "Tag", 150, "w", False),
+        ("kind", "Type", 175, "w", False),
+        ("message", "Message", 420, "w", True),
+    )
     # The Completed tab's third column holds the release tag, not a type: heading and key differ per tab.
     COMPLETED_COLUMNS: tuple[StatusTab.Column, ...] = (
         ("time", "Time", 150, "w", False),
@@ -4052,9 +4060,15 @@ class MainWindow(tk.Tk):
                 hint="These repositories were added without a destination (they use default routing). "
                      "Double-click one to set it up in the Mappings tab.",
             )
+        if definition.key in self.FOLDER_TABS:
+            columns = self.COMPLETED_COLUMNS
+        elif definition.key == "warnings":
+            columns = self.WARNING_COLUMNS
+        else:
+            columns = self.EVENT_COLUMNS
         return StatusTab(
             self.notebook,
-            self.COMPLETED_COLUMNS if definition.key in self.FOLDER_TABS else self.EVENT_COLUMNS,
+            columns,
             self.EMPTY_TEXTS.get(definition.key, "Nothing to show."), self._show_repo,
             hint="Double-click a row to open its repository in the Mappings tab."
                  + (f" {StatusTab.FLAG_MARK.strip()} marks the unread warnings that count toward the tray icon."
@@ -4217,10 +4231,14 @@ class MainWindow(tk.Tk):
                 (r.time, r.repo, gui_forms.folder_display_name(r.repo, entries.get(r.repo.lower())), r.kind, r.message)
                 for r in rows
             ]
+        elif key == "warnings":
+            table = [(r.time, r.repo, r.tag, r.kind, r.message) for r in rows]
         else:
             table = [(r.time, r.repo, r.kind, r.message) for r in rows]
         # The table's Message cell drops what other columns already say and cuts long hashes and paths.
         shown = [row[:-1] + (status_tabs.compact_message(r.message, r.repo),) for row, r in zip(table, rows)]
+        if key == "warnings":  # a tag that is a full commit hash (rolling builds) is cut the same way
+            shown = [row[:2] + (status_tabs.compact_message(row[2]),) + row[3:] for row in shown]
         self._status_tabs[key].set_rows(
             table,
             [r.repo for r in rows],
