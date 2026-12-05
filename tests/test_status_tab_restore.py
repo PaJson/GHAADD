@@ -55,7 +55,7 @@ class FakeTab:
         self._highlight_after: Optional[int] = None
 
     def set_rows(self, rows: list[Any], repos: list[str], ids: Optional[list[int]] = None,
-                 highlight_after: Optional[int] = None) -> None:
+                 highlight_after: Optional[int] = None, shown: Optional[list[Any]] = None) -> None:
         self.shown = list(ids or [])
         self._highlight_after = highlight_after
 

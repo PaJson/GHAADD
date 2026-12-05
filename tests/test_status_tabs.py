@@ -303,6 +303,51 @@ class ReleaseTypeTests(unittest.TestCase):
 
 
 class HelperTests(unittest.TestCase):
+    def test_compact_message_drops_the_rows_repository(self) -> None:
+        compact = status_tabs.compact_message
+        self.assertEqual(
+            compact("Sanity check: file count changed versus previous successful release for O/App (Release). "
+                    "Current=4, Previous=5 (tag=v0.5.1, delta=-1).", "o/app"),
+            "Sanity check: file count changed versus previous successful release (Release). "
+            "Current=4, Previous=5 (tag=v0.5.1, delta=-1).",
+        )
+        self.assertEqual(
+            compact("Release/tag v2 for o/app disappeared from GitHub before the re-check schedule finished.", "o/app"),
+            "Release/tag v2 disappeared from GitHub before the re-check schedule finished.",
+        )
+        self.assertEqual(compact("Job #7 (o/app v2): staging folder changed", "o/app"), "Job #7 (v2): staging folder changed")
+        self.assertEqual(compact("Mapped destination for 'o/app' no longer exists.", "o/app"), "Mapped destination no longer exists.")
+        self.assertEqual(compact("Repository 'o/app' was added without a destination.", "o/app"),
+                         "Repository was added without a destination.")
+        self.assertEqual(compact("Completed [o/app v9 (abc1234)] moved", "o/app"), "Completed [v9 (abc1234)] moved")
+
+    def test_compact_message_leaves_other_names_and_longer_names_alone(self) -> None:
+        compact = status_tabs.compact_message
+        self.assertEqual(compact("o/app2 and x/o/app and o/app.js", "o/app"), "o/app2 and x/o/app and o/app.js")
+        self.assertEqual(compact("Release/tag v1 for other/repo", "o/app"), "Release/tag v1 for other/repo")
+        self.assertEqual(compact("nothing (o.app) here", "o.app"), "nothing here")  # a dot is no regex wildcard
+        self.assertEqual(compact("oXapp stays", "o.app"), "oXapp stays")
+        self.assertEqual(compact("", "o/app"), "")
+        self.assertEqual(compact("no repository given o/app", ""), "no repository given o/app")
+
+    def test_compact_message_cuts_long_hashes(self) -> None:
+        self.assertEqual(
+            status_tabs.compact_message("Release/tag build-07fc5bc0117c754782df3bf52bb89802b9e55d75 is gone (d812f12)"),
+            "Release/tag build-07fc5bc011\u2026 is gone (d812f12)",  # a short hash stays as it is
+        )
+
+    def test_compact_message_keeps_the_drive_and_the_last_folders_of_a_path(self) -> None:
+        compact = status_tabs.compact_message
+        self.assertEqual(
+            compact("moved to [L:\\Gaming\\Emulators\\SONY - PS1 - DuckStation\\@GitHub\\Pre-release\\2026-12-05_13-5, X, v1]"),
+            "moved to [L:\\\u2026\\@GitHub\\Pre-release\\2026-12-05_13-5, X, v1]",
+        )
+        self.assertEqual(compact("Old folder: 'D:\\A\\B\\C\\D\\old' -> New folder: 'D:\\A\\B\\C\\D\\new'."),
+                         "Old folder: 'D:\\\u2026\\C\\D\\old' -> New folder: 'D:\\\u2026\\C\\D\\new'.")
+        self.assertEqual(compact("in 'D:\\GHAADD\\Partial\\x'"), "in 'D:\\GHAADD\\Partial\\x'")  # nothing worth cutting
+        self.assertEqual(compact("in '/home/me/ghaadd/Complete/o/x' now"), "in '/\u2026/Complete/o/x' now")
+        self.assertEqual(compact("see https://github.com/o/r/releases/tag/v1"), "see https://github.com/o/r/releases/tag/v1")
+
     def test_find_repo_only_returns_known_repositories(self) -> None:
         known = {"ip7z/7zip": "ip7z/7zip"}
         self.assertEqual(find_repo("Update for IP7Z/7ZIP (24.09) ready", known), "ip7z/7zip")
