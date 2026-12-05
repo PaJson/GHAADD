@@ -729,6 +729,7 @@ def upsert_repository_mapping(
         log_warning(
             "UNMAPPED",
             f"Repository '{repo}' was added without a configured destination; it will use default routing until mapped.",
+            repo=repo,
         )
     return (created, updated)
 
@@ -958,7 +959,7 @@ def warn_about_missing_mapped_destinations() -> int:
             "(folder may have been moved, renamed, or deleted; update mapping.json or recreate it)."
         )
         print(f"⚠️ {warning_message}")
-        log_warning("MAPPING", warning_message)
+        log_warning("MAPPING", warning_message, repo=missing_entry["name"])
 
     return len(missing_entries)
 

@@ -65,7 +65,7 @@ class FetchTests(WorkerTestCase):
         patches = (
             (release_fetch.asset_downloader, "get_release_data", lambda repo, tag: self.release),
             (release_fetch.daemon_lock, "get_daemon_status", lambda: IDLE),
-            (mapping_manager, "log_warning", lambda kind, message: self.calls["warnings"].append((kind, message))),
+            (mapping_manager, "log_warning", lambda kind, message, **_kw: self.calls["warnings"].append((kind, message))),
         )
         for target, name, value in patches:
             patcher = mock.patch.object(target, name, value)

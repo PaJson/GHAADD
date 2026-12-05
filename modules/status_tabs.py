@@ -153,7 +153,7 @@ def release_type_from_path(path: Any) -> str:
 
 
 def find_repo(message: str, known: Mapping[str, str]) -> str:
-    """The mapped repository a message talks about ("" if none): warnings carry it only in their text.
+    """The mapped repository a message talks about ("" if none): warnings before 2.17 carry it only in their text.
 
     `known` maps lower-cased owner/repo to its canonical spelling.
     """
@@ -341,7 +341,9 @@ class StatusTabsModel:
             kind = tab.type_text
         else:
             kind = str(event.get("category") or str(event.get("event_type") or "").replace("_", " ").capitalize())
-        repo = str(event.get("repo") or "") or find_repo(message, known)
+        stored = str(event.get("repo") or "")
+        # The mapping's spelling where it knows the repository (for the jump to the Mappings tab), else as stored.
+        repo = known.get(stored.lower(), stored) if stored else find_repo(message, known)
         return StatusRow(
             id=int(event["id"]),
             time=format_event_time(event.get("created_at")),

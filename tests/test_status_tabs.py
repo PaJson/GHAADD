@@ -221,6 +221,14 @@ class ModelTests(unittest.TestCase):
         limit = model.rows("limits")[0]
         self.assertEqual((limit.kind, limit.repo), ("Limit", ""))  # unknown repo: left empty
 
+    def test_a_warning_with_a_stored_repository_does_not_depend_on_its_text_or_the_mapping(self) -> None:
+        self.events.add("WARNING", "API", repo="owner/repo", message="no name in here")
+        self.events.add("WARNING", "API", repo="gone/removed", message="Could not resolve Owner/Repo @ v1.")
+        model = self.model(known_repos=lambda: {"owner/repo": "Owner/Repo"})
+        model.refresh()
+        # The column wins over the text, a removed repository keeps its name, a known one gets the mapping's spelling.
+        self.assertEqual([r.repo for r in model.rows("warnings")], ["gone/removed", "Owner/Repo"])
+
     def test_a_release_moved_later_from_complete_shows_in_the_completed_tab_as_moved(self) -> None:
         self.assertEqual(status_tabs.RELOCATED_EVENT_TYPE, lifecycle_logger.RELOCATED_EVENT_TYPE)
         self.events.add(

@@ -148,10 +148,17 @@ def log_partial_move(
     )
 
 
-def log_warning(warning_type: Optional[str], message: str) -> None:
-    """Record a typed warning lifecycle event."""
+def log_warning(
+    warning_type: Optional[str], message: str, repo: Optional[str] = None, tag: Optional[str] = None,
+) -> None:
+    """Record a typed warning lifecycle event, with the repository and tag it is about when there is one.
+
+    Before 2.17 warnings were stored without `repo`/`tag`; readers still fall back to the message text for those.
+    """
     normalized_type = str(warning_type or "GENERAL").strip().upper() or "GENERAL"
-    _record_lifecycle_event("WARNING", message, category=normalized_type)
+    _record_lifecycle_event(
+        "WARNING", message, category=normalized_type, repo=(repo or None), tag=(tag or None),
+    )
 
 
 def list_lifecycle_events(

@@ -48,6 +48,7 @@ class SanityCheckTestCase(unittest.TestCase):
             queue_worker._warn_if_file_count_changed_from_previous_success(
                 self.connection, job_id, REPO, tag, release_type, total
             )
+        self.last_kwargs = dict(warn.call_args.kwargs) if warn.call_args else {}
         return [call.args for call in warn.call_args_list]
 
 
@@ -83,6 +84,7 @@ class BehaviourTests(SanityCheckTestCase):
         warnings = self.check(job, "v1.1", 12)
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0][0], "SANITY_CHECK")
+        self.assertEqual(self.last_kwargs, {"repo": REPO, "tag": "v1.1"})  # stored in their own columns
         self.assertIn("Current=12, Previous=10", warnings[0][1])
 
     def test_same_tag_ignores_releases_with_other_tags(self) -> None:
