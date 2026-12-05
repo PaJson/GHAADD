@@ -4327,6 +4327,10 @@ class MainWindow(tk.Tk):
             if self._terminal_log_active():
                 self.log_tab.poll_now()
             if self.state() != "iconic":
+                # Rows fetched while the window was hidden were reported as new on that hidden tick
+                # only, so the open status tab is re-entered (like switching back to it) first.
+                if self._current_status_key is not None:
+                    self._enter_status_tab(self._current_status_key)
                 self._refresh_status_tabs()
             self._update_daemon_view()
 
