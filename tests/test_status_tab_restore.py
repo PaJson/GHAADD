@@ -19,7 +19,7 @@ except ImportError:  # no Tk on this machine
 class FakeModel:
     def __init__(self) -> None:
         self.event_tab_keys = ["warnings"]
-        self.all_rows: list[Any] = [SimpleNamespace(id=1, time="t1", repo="o/a", kind="API", message="old")]
+        self.all_rows: list[Any] = [SimpleNamespace(id=1, time="t1", repo="o/a", kind="API", message="old", tag="")]
         self.seen = 1
 
     def rows(self, key: str) -> list[Any]:
@@ -113,7 +113,7 @@ class RestoreTests(unittest.TestCase):
 
     def arrive_while_hidden(self) -> None:
         self.window.window_state = "withdrawn"
-        self.model.all_rows.insert(0, SimpleNamespace(id=2, time="t2", repo="o/b", kind="API", message="new"))
+        self.model.all_rows.insert(0, SimpleNamespace(id=2, time="t2", repo="o/b", kind="API", message="new", tag=""))
         self.window.status_feed.pending = {"warnings"}
         self.window._refresh_status_tabs()  # the hidden tick: fetched, not drawn, not read
 

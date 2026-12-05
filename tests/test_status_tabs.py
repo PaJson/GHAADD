@@ -229,6 +229,13 @@ class ModelTests(unittest.TestCase):
         # The column wins over the text, a removed repository keeps its name, a known one gets the mapping's spelling.
         self.assertEqual([r.repo for r in model.rows("warnings")], ["gone/removed", "Owner/Repo"])
 
+    def test_a_warning_row_carries_its_stored_tag(self) -> None:
+        self.events.add("WARNING", "SANITY_CHECK", repo="o/app", tag="v1.2", message="file count changed")
+        self.events.add("WARNING", "MAILBOX", message="could not move emails")  # about no release
+        model = self.model()
+        model.refresh()
+        self.assertEqual([r.tag for r in model.rows("warnings")], ["", "v1.2"])
+
     def test_a_release_moved_later_from_complete_shows_in_the_completed_tab_as_moved(self) -> None:
         self.assertEqual(status_tabs.RELOCATED_EVENT_TYPE, lifecycle_logger.RELOCATED_EVENT_TYPE)
         self.events.add(
