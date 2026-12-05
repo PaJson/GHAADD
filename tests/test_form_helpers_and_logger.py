@@ -195,6 +195,23 @@ class LifecycleLoggerTests(LoggerTestCase):
         self.assertEqual(lifecycle_logger.repos_with_limit_warnings(), {"o/other"})
         self.assertEqual(len(lifecycle_logger.list_lifecycle_events(event_type="WARNING", limit=None)), 2)  # the others stay
 
+    def test_a_warning_keeps_its_repository_and_tag_so_the_repository_filter_finds_it(self) -> None:
+        lifecycle_logger.log_warning("SANITY_CHECK", "text without the name", repo="O/App", tag="v1")
+        lifecycle_logger.log_warning("MAILBOX", "no repository", repo="", tag="")
+        (found,) = lifecycle_logger.list_lifecycle_events(repo_filter="o/app")
+        self.assertEqual((found["repo"], found["tag"], found["category"]), ("O/App", "v1", "SANITY_CHECK"))
+        other = [e for e in lifecycle_logger.list_lifecycle_events(limit=None) if e["category"] == "MAILBOX"]
+        self.assertEqual((other[0]["repo"], other[0]["tag"]), (None, None))  # empty strings are stored as NULL
+
+    def test_limit_warnings_with_a_repository_column_are_found_and_cleared_by_it(self) -> None:
+        # New rows carry the repository in its column, so the wording no longer matters; old rows still match on text.
+        lifecycle_logger.log_warning("LIMIT", "Any wording at all.", repo="O/App")
+        lifecycle_logger.log_warning("LIMIT", "Folder limit warning: o/app currently has 12 folder(s) in 'X'.")
+        lifecycle_logger.log_warning("LIMIT", "Folder limit warning: o/app currently has 13 folder(s).", repo="o/other")
+        self.assertEqual(lifecycle_logger.repos_with_limit_warnings(), {"o/app", "o/other"})
+        self.assertEqual(lifecycle_logger.clear_limit_warnings("o/app"), 2)  # the column one and the old text one
+        self.assertEqual(lifecycle_logger.repos_with_limit_warnings(), {"o/other"})  # its column wins over its text
+
 
 class DoctorTests(unittest.TestCase):
     def setUp(self) -> None:

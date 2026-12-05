@@ -94,12 +94,12 @@ def _finalize_staged_release_folder(
         done_dir = move_processing_folder_to_complete(working_dir, repo=repo)
     except OSError as exc:
         print(f"   ⚠️ Could not move staging folder to {_COMPLETE_LABEL}: {exc}")
-        log_warning("MOVE", f"Could not move staging folder to {_COMPLETE_LABEL}: {exc}")
+        log_warning("MOVE", f"Could not move staging folder to {_COMPLETE_LABEL}: {exc}", repo=repo, tag=tag)
         return None
 
     if done_dir:
         print(f"   📁 Finalized artifacts: {done_dir}")
-        _record_folder_size(connection, job_id, done_dir)
+        _record_folder_size(connection, job_id, done_dir, repo=repo, tag=tag)
         if repo:
             mark_repository_finalized(repo, file_count=total_items)
         if write_complete_log and repo and tag:
@@ -108,7 +108,13 @@ def _finalize_staged_release_folder(
     return done_dir
 
 
-def _record_folder_size(connection: Optional[sqlite3.Connection], job_id: Optional[int], folder: str) -> None:
+def _record_folder_size(
+    connection: Optional[sqlite3.Connection],
+    job_id: Optional[int],
+    folder: str,
+    repo: Optional[str] = None,
+    tag: Optional[str] = None,
+) -> None:
     """Measure a job's moved folder (finished or in Partial) and add it to the job; a failure only warns."""
     if connection is None or job_id is None or is_dry_run():
         return
@@ -117,7 +123,7 @@ def _record_folder_size(connection: Optional[sqlite3.Connection], job_id: Option
         add_job_folder_size(connection, job_id, folder_bytes, folder_files)
     except Exception as exc:  # statistics must never break finalizing a release
         print(f"   ⚠️ Could not record the size of {folder}: {exc}")
-        log_warning("FOLDER_SIZE", f"Could not record the size of job #{job_id}'s folder: {exc}")
+        log_warning("FOLDER_SIZE", f"Could not record the size of job #{job_id}'s folder: {exc}", repo=repo, tag=tag)
 
 
 def _failed_job_message(
@@ -145,7 +151,12 @@ def _warn_failed_job(
     """Record a JOB_FAILED warning for a job that ended FAILED (a dry run records nothing)."""
     if is_dry_run():
         return
-    log_warning("JOB_FAILED", _failed_job_message(job_id, repo, tag, downloaded_count, skipped_count, total_items))
+    log_warning(
+        "JOB_FAILED",
+        _failed_job_message(job_id, repo, tag, downloaded_count, skipped_count, total_items),
+        repo=repo,
+        tag=tag,
+    )
 
 
 def _handle_working_dir_relocation(
@@ -175,22 +186,24 @@ def _handle_working_dir_relocation(
         f"New folder: '{new_working_dir}'."
     )
     print(f"   ⚠️ {rename_message}")
-    log_warning("FOLDER_RENAMED", rename_message)
+    log_warning("FOLDER_RENAMED", rename_message, repo=repo, tag=tag)
 
     try:
         quarantined_dir = move_processing_folder_to_partial(previous_working_dir)
     except OSError as exc:
         move_failure_message = f"Could not move stale staging folder '{previous_working_dir}' to {_PARTIAL_LABEL}: {exc}"
         print(f"   ⚠️ {move_failure_message}")
-        log_warning("FOLDER_RENAMED_MOVE", move_failure_message)
+        log_warning("FOLDER_RENAMED_MOVE", move_failure_message, repo=repo, tag=tag)
         return
 
     if quarantined_dir:
-        _record_folder_size(connection, job_id, quarantined_dir)
+        _record_folder_size(connection, job_id, quarantined_dir, repo=repo, tag=tag)
         print(f"   📁 Moved stale staging folder to {_PARTIAL_LABEL}: {quarantined_dir}")
         log_warning(
             "FOLDER_RENAMED_MOVED",
             f"Job #{job_id} ({repo} {tag}): moved stale staging folder to {_PARTIAL_LABEL}: {quarantined_dir}",
+            repo=repo,
+            tag=tag,
         )
 
 
@@ -301,11 +314,13 @@ def _handle_superseded_pending_job_artifacts(
             superseded_dir = move_processing_folder_to_partial(working_dir)
         except OSError as exc:
             print(f"   ⚠️ Could not move incomplete superseded staging folder: {exc}")
-            log_warning("SUPERSEDE_MOVE", f"Could not move incomplete superseded staging folder: {exc}")
+            log_warning(
+                "SUPERSEDE_MOVE", f"Could not move incomplete superseded staging folder: {exc}", repo=repo, tag=tag,
+            )
             return "none"
 
         if superseded_dir:
-            _record_folder_size(connection, job_id, superseded_dir)
+            _record_folder_size(connection, job_id, superseded_dir, repo=repo, tag=tag)
             print(
                 "   [SUPERSEDE_FINALIZE] "
                 f"{reason_code}: moved incomplete superseded job #{job_id} "
@@ -366,7 +381,7 @@ def _handle_superseded_pending_job_artifacts(
     )
     
     print(f"   [SUPERSEDE_FINALIZE] {supersede_finalize_message}")
-    log_warning("SUPERSEDE_FINALIZE", supersede_finalize_message)
+    log_warning("SUPERSEDE_FINALIZE", supersede_finalize_message, repo=repo, tag=tag)
     return "finalized"
 
 
@@ -411,16 +426,18 @@ def _finalize_terminal_skip_job(
                     f"previously recorded counts (files={downloaded_count}+{skipped_count}/{total_items})."
                 )
                 print(f"   ⚠️ {premature_message}")
-                log_warning("PREMATURE_FINALIZE", premature_message)
+                log_warning("PREMATURE_FINALIZE", premature_message, repo=repo, tag=tag)
         else:
             try:
                 partial_dir = move_processing_folder_to_partial(working_dir)
             except OSError as exc:
                 print(f"   ⚠️ Could not move incomplete staging folder to {_PARTIAL_LABEL}: {exc}")
-                log_warning("MOVE", f"Could not move incomplete staging folder to {_PARTIAL_LABEL}: {exc}")
+                log_warning(
+                    "MOVE", f"Could not move incomplete staging folder to {_PARTIAL_LABEL}: {exc}", repo=repo, tag=tag,
+                )
                 partial_dir = None
             if partial_dir:
-                _record_folder_size(connection, int(row["id"]), partial_dir)
+                _record_folder_size(connection, int(row["id"]), partial_dir, repo=repo, tag=tag)
                 print(f"   📁 Moved incomplete artifacts to {_PARTIAL_LABEL}: {partial_dir}")
                 log_partial_move(repo, tag, commit, partial_dir)
     elif total_items == 0:
@@ -430,7 +447,7 @@ def _finalize_terminal_skip_job(
             "(never published, or deleted before the first check); the job was closed with no files."
         )
         print(f"   ⚠️ {nothing_message}")
-        log_warning("NOTHING_DOWNLOADED", nothing_message)
+        log_warning("NOTHING_DOWNLOADED", nothing_message, repo=repo, tag=tag)
 
     return downloaded_count, skipped_count, total_items
 
@@ -478,7 +495,7 @@ def _warn_if_file_count_changed_from_previous_success(
         f"(tag={previous_tag}, delta={delta_sign}{delta}, folder={folder})."
     )
     print(f"   ⚠️ {warning_message}")
-    log_warning("SANITY_CHECK", warning_message)
+    log_warning("SANITY_CHECK", warning_message, repo=repo, tag=tag)
 
 
 @overload
@@ -552,7 +569,7 @@ def _report_unresolved_commit(repo: str, tag: str, expected_commit: Optional[str
         f"reason={reason or 'unavailable'})."
     )
     print(f"   ⚠️ {warning_message}")
-    log_warning("API", warning_message)
+    log_warning("API", warning_message, repo=repo, tag=tag)
 
 
 def _empty_ingest_cycle_stats() -> IngestCycleStats:
@@ -821,7 +838,7 @@ def ingest_notifications_once(
                     "notification was not queued."
                 )
                 print(f"⏭️ [SKIPPED] {skip_message}")
-                log_warning("SKIPPED", skip_message)
+                log_warning("SKIPPED", skip_message, repo=repo, tag=tag)
                 emails_to_delete.extend(email_ids)
                 skiplist_count += 1
                 continue

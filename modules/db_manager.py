@@ -744,12 +744,15 @@ _LIMIT_WARNING_REPO = re.compile(r"Folder limit warning: (\S+) currently has ")
 def purge_limit_warnings_for_repo(connection: sqlite3.Connection, repo: str, dry_run: bool = False) -> int:
     """Delete the folder-limit warnings written for one repository; returns the count.
 
-    The rows hold the repository only in their text, so they are matched on the message's fixed
-    start (case-insensitive, no wildcard characters involved: repo names contain "_").
+    Matched on the `repo` column (case-insensitive); rows from before 2.17 have none and are matched on the
+    message's fixed start instead (no LIKE: repo names contain "_", a wildcard there).
     """
     prefix = f"Folder limit warning: {repo} currently has "
-    where = "category = 'LIMIT' AND LOWER(SUBSTR(message, 1, ?)) = LOWER(?)"
-    params = (len(prefix), prefix)
+    where = (
+        "category = 'LIMIT' AND (LOWER(repo) = LOWER(?) "
+        "OR (repo IS NULL AND LOWER(SUBSTR(message, 1, ?)) = LOWER(?)))"
+    )
+    params = (repo, len(prefix), prefix)
     if dry_run:
         return int(connection.execute(f"SELECT COUNT(*) FROM lifecycle_events WHERE {where}", params).fetchone()[0])
     cursor = connection.execute(f"DELETE FROM lifecycle_events WHERE {where}", params)
@@ -760,14 +763,18 @@ def purge_limit_warnings_for_repo(connection: sqlite3.Connection, repo: str, dry
 def get_repos_with_limit_warnings(connection: sqlite3.Connection) -> set[Any]:
     """Lower-cased owner/repo names that have at least one folder-limit warning stored (read-only).
 
-    The warning rows carry the repository only in their text ("Folder limit warning: owner/repo currently
-    has ..."), so it is read from there.
+    Read from the `repo` column; rows from before 2.17 have none, and their repository is read from the text
+    ("Folder limit warning: owner/repo currently has ...").
     """
-    rows = connection.execute(
-        "SELECT DISTINCT message FROM lifecycle_events WHERE category = 'LIMIT' AND message IS NOT NULL"
-    ).fetchall()
-    found = set()
-    for (message,) in rows:
+    found = {
+        str(repo).lower()
+        for (repo,) in connection.execute(
+            "SELECT DISTINCT repo FROM lifecycle_events WHERE category = 'LIMIT' AND repo IS NOT NULL"
+        ).fetchall()
+    }
+    for (message,) in connection.execute(
+        "SELECT DISTINCT message FROM lifecycle_events WHERE category = 'LIMIT' AND repo IS NULL AND message IS NOT NULL"
+    ).fetchall():
         match = _LIMIT_WARNING_REPO.match(message)
         if match:
             found.add(match.group(1).lower())

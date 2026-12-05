@@ -100,7 +100,7 @@ class WorkerTestCase(unittest.TestCase):
             (queue_worker, "move_unread_to_trash", lambda ids: self.calls["trashed"].append(list(ids)) or True),
             (queue_worker, "move_processing_folder_to_complete", move_complete),
             (queue_worker, "move_processing_folder_to_partial", move_partial),
-            (queue_worker, "log_warning", lambda kind, message: self.calls["warnings"].append((kind, message))),
+            (queue_worker, "log_warning", lambda kind, message, **_kw: self.calls["warnings"].append((kind, message))),
             (queue_worker, "log_completed_move", lambda *args: self.calls["completed_logs"].append(args)),
             (queue_worker, "log_partial_move", lambda *args: self.calls["partial_logs"].append(args)),
         )
@@ -756,7 +756,7 @@ class FinalizeStagedFolderTests(WorkerTestCase):
 class UnresolvedCommitTests(unittest.TestCase):
     def report(self, reason: Optional[str]) -> tuple[str, list[tuple[str, str]]]:
         warnings: list[tuple[str, str]] = []
-        with mock.patch.object(queue_worker, "log_warning", lambda kind, message: warnings.append((kind, message))):
+        with mock.patch.object(queue_worker, "log_warning", lambda kind, message, **_kw: warnings.append((kind, message))):
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 queue_worker._report_unresolved_commit(REPO, "v1", "abc1234", reason)
         return output.getvalue(), warnings

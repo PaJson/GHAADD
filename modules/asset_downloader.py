@@ -582,7 +582,7 @@ def _warn_if_destination_limit_exceeded(
         f"in '{repo_destination_root}' (limit={folder_limit}, used space={used_space_label})."
     )
     print(f"   ⚠️ {warning_message}")
-    log_warning("LIMIT", warning_message)
+    log_warning("LIMIT", warning_message, repo=repo)
     return 1
 
 
@@ -738,7 +738,7 @@ def move_complete_folders_to_mapped_destinations() -> dict[str, int]:
             if fallback_warning:
                 missing_destination_warnings += 1
                 print(f"⚠️ {fallback_warning}")
-                log_warning("DESTINATION", fallback_warning)
+                log_warning("DESTINATION", fallback_warning, repo=repo_name)
                 continue
 
             if not uses_mapping_destination:
@@ -824,7 +824,7 @@ def move_processing_folder_to_complete(working_dir: str, repo: Optional[str] = N
     )
     if fallback_warning:
         print(f"   ⚠️ {fallback_warning}")
-        log_warning("DESTINATION", fallback_warning)
+        log_warning("DESTINATION", fallback_warning, repo=repo)
     os.makedirs(base_destination, exist_ok=True)
 
     target_relative_path = relative_path
