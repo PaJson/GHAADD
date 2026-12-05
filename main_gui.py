@@ -1698,6 +1698,8 @@ class StatusTab(ttk.Frame):
         self._columns = columns
         self._open_repo = open_repo
         self._rows: list[tuple[str, ...]] = []  # full (untruncated) cell texts, in display order
+        self._all_shown: list[tuple[str, ...]] = []  # what the cells show before the "…" fit (compacted messages)
+        self._shown: list[tuple[str, ...]] = []
         self._repos: list[str] = []
         self._ids: list[int] = []
         self._highlight_after: Optional[int] = None
@@ -1845,9 +1847,15 @@ class StatusTab(ttk.Frame):
         repos: list[str],
         ids: Optional[list[int]] = None,
         highlight_after: Optional[int] = None,
+        shown: Optional[list[tuple[str, ...]]] = None,
     ) -> None:
-        """Show these rows (full texts, newest first); `ids` + `highlight_after` mark unseen rows bold."""
+        """Show these rows (full texts, newest first); `ids` + `highlight_after` mark unseen rows bold.
+
+        `shown` is a shorter text per cell for the table only (status_tabs.compact_message); the detail pane,
+        Copy text, the filter and the hover box keep the full texts.
+        """
         self._all_rows, self._all_repos = rows, repos
+        self._all_shown = shown if shown is not None else rows
         self._all_ids = ids if ids is not None else [0] * len(rows)
         self._highlight_after = highlight_after
         self._apply_filter()
@@ -1860,6 +1868,7 @@ class StatusTab(ttk.Frame):
         else:
             keep = list(range(len(self._all_rows)))
         self._rows = [self._all_rows[i] for i in keep]
+        self._shown = [self._all_shown[i] for i in keep]
         self._repos = [self._all_repos[i] for i in keep]
         self._ids = [self._all_ids[i] for i in keep]
         filtered_out = bool(self._all_rows) and not self._rows
@@ -1886,7 +1895,7 @@ class StatusTab(ttk.Frame):
         selected = self._selected_index()
         selected_id = self._ids[selected] if selected is not None and selected < len(self._ids) else None
         self.tree.delete(*self.tree.get_children())
-        for index, row in enumerate(self._rows):
+        for index, row in enumerate(self._shown):
             self.tree.insert(
                 "", "end", iid=str(index),
                 values=self._display(row, self._is_unread(index), self._is_flagged(index)), tags=self._tags(index),
@@ -1970,7 +1979,7 @@ class StatusTab(ttk.Frame):
             return
         self._hide_tip()
         full = self._rows[int(iid)][index]
-        shown = self._display(self._rows[int(iid)], self._is_unread(int(iid)), self._is_flagged(int(iid)))[index]
+        shown = self._display(self._shown[int(iid)], self._is_unread(int(iid)), self._is_flagged(int(iid)))[index]
         if shown.removeprefix(self.FLAG_MARK) != full:
             self._tip_cell = (iid, str(index))
             self._tooltip.schedule(full, event.x_root, event.y_root)
@@ -4210,11 +4219,14 @@ class MainWindow(tk.Tk):
             ]
         else:
             table = [(r.time, r.repo, r.kind, r.message) for r in rows]
+        # The table's Message cell drops what other columns already say and cuts long hashes and paths.
+        shown = [row[:-1] + (status_tabs.compact_message(r.message, r.repo),) for row, r in zip(table, rows)]
         self._status_tabs[key].set_rows(
             table,
             [r.repo for r in rows],
             [r.id for r in rows],
             highlight_after,
+            shown=shown,
         )
 
     def _refresh_status_tabs(self) -> None:

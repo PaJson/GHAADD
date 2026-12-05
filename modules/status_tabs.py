@@ -164,6 +164,53 @@ def find_repo(message: str, known: Mapping[str, str]) -> str:
     return ""
 
 
+# Shortening a message for its table cell; the detail pane, Copy text, the filter and the hover keep the full text.
+_LONG_HASH = re.compile(r"\b([0-9a-f]{10})[0-9a-f]{22,}\b")  # a full commit hash (40) or longer digest
+HASH_KEEP = 10
+# A Windows path from its drive letter, then every folder that ends in a backslash (quotes and brackets end it).
+_WINDOWS_PATH = re.compile(r"\b([A-Za-z]:\\)((?:[^\\'\"\[\]\n]+\\)+)")
+# A POSIX path: a slash not inside a word, then the folders that end in a slash.
+_POSIX_PATH = re.compile(r"(?<![\w.\-/])(/)((?:[^/'\"\[\]\n\s][^/'\"\[\]\n]*/)+)")
+PATH_KEEP_FOLDERS = 2  # folders kept before the last part of a path
+_ELLIPSIS = "…"
+_TIDY = (
+    (re.compile(r" {2,}"), " "),
+    (re.compile(r"([\[(]) "), r"\1"),
+    (re.compile(r" ([\]).,;:])"), r"\1"),
+    (re.compile(r"\(\)\s*"), ""),
+    (re.compile(r"\[\]\s*"), ""),
+)
+
+
+def _shorten_path(match: re.Match[str], separator: str) -> str:
+    """Keep the root and the last folders of a matched path, with "…" for the folders in between."""
+    root, folders = match.group(1), match.group(2)
+    parts = folders.split(separator)[:-1]  # the match ends in a separator
+    if len(parts) <= PATH_KEEP_FOLDERS + 1:
+        return match.group(0)  # only one folder would be saved: not worth the "…"
+    return root + _ELLIPSIS + separator + separator.join(parts[-PATH_KEEP_FOLDERS:]) + separator
+
+
+def compact_message(message: str, repo: str = "") -> str:
+    """Return a message as its table cell shows it: without the row's own repository, long hashes and paths cut.
+
+    The repository is already in its own column; "for owner/repo" and "'owner/repo'" go as a whole. A hash keeps
+    its first 10 characters, a path its drive (or root) and its last two folders. Never used for stored text.
+    """
+    text = str(message or "")
+    if repo:
+        name = re.escape(repo)
+        edge_before, edge_after = r"(?<![\w.\-/])", r"(?![\w\-/]|\.\w)"
+        text = re.sub(rf"\s+(?:for|of)\s+'?{edge_before}{name}{edge_after}'?", "", text, flags=re.IGNORECASE)
+        text = re.sub(rf"'{name}'|{edge_before}{name}{edge_after}", "", text, flags=re.IGNORECASE)
+    text = _LONG_HASH.sub(lambda match: match.group(1) + _ELLIPSIS, text)
+    text = _WINDOWS_PATH.sub(lambda match: _shorten_path(match, "\\"), text)
+    text = _POSIX_PATH.sub(lambda match: _shorten_path(match, "/"), text)
+    for pattern, replacement in _TIDY:
+        text = pattern.sub(replacement, text)
+    return text.strip()
+
+
 def unmapped_rows(entries: Iterable[Mapping[str, Any]]) -> list[UnmappedRow]:
     """Active mapping entries without a destination (the daemon adds these when an unknown repo notifies).
 
