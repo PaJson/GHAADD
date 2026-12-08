@@ -234,5 +234,9 @@ CONTROL_HELP = {
     "clear_tab": "Empty this tab: from now on it lists only what happens after this click. Nothing is deleted: "
                  "the events stay in the database (python main.py --lifecycle-log shows them), "
                  "and \"Show cleared\" brings them back.",
+    "database": "See what state.db holds and forget a period of history (a cut-off date, a period in the middle, "
+                "or everything). Pending jobs are always kept; the daemon must be stopped to purge.",
+    "database_purge": "Forget the ticked data of the period: back up (when ticked), delete, empty the mapping.json "
+                      "dates of the period, then compact state.db. Asks first, naming every count.",
     "show_cleared": "Show again the rows \"Clear view\" hid in this tab (they were never deleted).",
 }

@@ -30,6 +30,7 @@ from modules import (
     connection_tests,
     daemon_launcher,
     daemon_lock,
+    db_maintenance,
     env_manager,
     gui_daemon,
     gui_data,
@@ -2246,8 +2247,11 @@ class SettingsDialog(tk.Toplevel):
         backup_button.grid(row=0, column=2, padx=(0, 6))
         attach_tooltip(backup_button, gui_tooltips.CONTROL_HELP["backup"])
         viewer_button = ttk.Button(file_buttons, text="Viewer…", command=self._open_viewer)
-        viewer_button.grid(row=0, column=3)
+        viewer_button.grid(row=0, column=3, padx=(0, 6))
         attach_tooltip(viewer_button, gui_tooltips.CONTROL_HELP["viewer"])
+        database_button = ttk.Button(file_buttons, text="Database…", command=self._open_database)
+        database_button.grid(row=0, column=4)
+        attach_tooltip(database_button, gui_tooltips.CONTROL_HELP["database"])
         ttk.Button(buttons, text="Cancel", command=self._close_request).grid(row=0, column=2, padx=(0, 6))
         if on_restart_gui is not None:
             self._restart_save = ttk.Button(buttons, text="Save & Restart", command=lambda: self._save(restart=True))
@@ -2305,6 +2309,10 @@ class SettingsDialog(tk.Toplevel):
     def _open_viewer(self) -> None:
         """Open the Viewer window. It saves by itself (its own Save button), whatever this window does."""
         ViewerDialog(self, self._credentials_saved)  # the callback just passes the message on to the main window
+
+    def _open_database(self) -> None:
+        """Open the Database window (forget a period of history). It acts by itself, whatever this window does."""
+        DatabaseDialog(self, self._credentials_saved)
 
     def _credentials_saved(self, message: str) -> None:
         """Pass the "credentials saved" message on to the main window."""
@@ -3835,6 +3843,395 @@ class StatsDialog(tk.Toplevel):
         self.clipboard_clear()
         self.clipboard_append(stats.format_report(self._shown_report()))
         self.footer.configure(text="Copied to the clipboard.")
+
+
+class DatabaseDialog(tk.Toplevel):
+    """Forget a period of history: pick the period and the kinds of data, see what goes, purge (db_maintenance).
+
+    Counting is read-only and runs in a thread on every change. Purging needs the daemon stopped (the window
+    offers to stop it), backs up first when ticked, compacts state.db afterwards and offers to start the daemon.
+    """
+
+    CUSTOM = "Custom range"
+    DEFAULT_PRESET = "Older than 365 days"
+    DAEMON_CHECK_MS = 1000
+
+    def __init__(self, master: tk.Misc, on_message: Callable[[str], None]) -> None:
+        """Build the window: period bar, one line per kind, the daemon line, Back up first, Purge and Close."""
+        super().__init__(master)
+        self.withdraw()
+        self.title("Database")
+        self.transient(master)  # type: ignore[arg-type]
+        self.resizable(False, False)
+        self._on_message = on_message
+        self._window: Optional[stats.DateRange] = None
+        self._applied_dates: Optional[tuple[str, str]] = None
+        self._picker: Optional[DatePicker] = None
+        self._picker_field = ""
+        self._calendar_buttons: list[tk.Misc] = []
+        self._generation = 0  # a newer count makes an older one's answer stale
+        self._answers: list[tuple[int, Any]] = []  # (generation, Preview or Exception) from the count thread
+        self._preview: Optional[db_maintenance.Preview] = None
+        self._purge_answer: list[Any] = []  # PurgeResult or Exception from the purge thread
+        self._busy = False
+        self._daemon_running: Optional[bool] = None
+        self._stopping = False
+
+        body = ttk.Frame(self, padding=14)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        self._build_period_bar(body).grid(row=0, column=0, sticky="w")
+        self.note = ttk.Label(body, text="", foreground=COLOR_WARNING, wraplength=640, justify="left")
+        self.note.grid(row=1, column=0, sticky="w", pady=(6, 0))
+
+        lines = ttk.LabelFrame(body, text="What to forget from the period", padding=10)
+        lines.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        lines.columnconfigure(0, weight=1)
+        self.vars: dict[str, tk.BooleanVar] = {}
+        self.checks: dict[str, ttk.Checkbutton] = {}
+        self.counts: dict[str, ttk.Label] = {}
+        self.sizes: dict[str, ttk.Label] = {}
+        for row, kind in enumerate(db_maintenance.KINDS):
+            if kind.tickable:
+                var = tk.BooleanVar(value=True)
+                var.trace_add("write", lambda *_: self._on_selection())
+                self.vars[kind.key] = var
+                check = ttk.Checkbutton(lines, text=kind.label, variable=var)
+                check.grid(row=row, column=0, sticky="w", pady=1)
+                self.checks[kind.key] = check
+                attach_tooltip(check, kind.help)
+            else:
+                label = ttk.Label(lines, text=f"    ↳ {kind.label}", foreground=COLOR_MUTED)
+                label.grid(row=row, column=0, sticky="w", pady=1)
+                attach_tooltip(label, kind.help)
+            self.counts[kind.key] = ttk.Label(lines, text="…", anchor="e", width=16)
+            self.counts[kind.key].grid(row=row, column=1, sticky="e", padx=(12, 0))
+            self.sizes[kind.key] = ttk.Label(lines, text="", anchor="e", width=14, foreground=COLOR_MUTED)
+            self.sizes[kind.key].grid(row=row, column=2, sticky="e", padx=(12, 0))
+        self.checks[db_maintenance.KIND_SKIP_DETAILS].state(["disabled"])  # Finished jobs starts ticked: they follow it
+        self.total = ttk.Label(body, text="Counting…", wraplength=640, justify="left")
+        self.total.grid(row=3, column=0, sticky="w", pady=(8, 0))
+
+        daemon = ttk.Frame(body)
+        daemon.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+        daemon.columnconfigure(0, weight=1)
+        self.daemon_label = ttk.Label(daemon, text="", wraplength=520, justify="left")
+        self.daemon_label.grid(row=0, column=0, sticky="w")
+        self.stop_button = ttk.Button(daemon, text="Stop daemon", command=self._stop_daemon)
+        self.stop_button.grid(row=0, column=1, sticky="e")
+        self.backup_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            body, text="Back up first (state.db, config.json and mapping.json into the backup folder)",
+            variable=self.backup_var,
+        ).grid(row=5, column=0, sticky="w", pady=(8, 0))
+        self.message = ttk.Label(body, text="", wraplength=640, justify="left")
+        self.message.grid(row=6, column=0, sticky="w", pady=(8, 0))
+
+        buttons = ttk.Frame(body)
+        buttons.grid(row=7, column=0, sticky="e", pady=(10, 0))
+        self.purge_button = ttk.Button(buttons, text="Purge…", command=self._confirm_purge, state="disabled")
+        self.purge_button.grid(row=0, column=0, padx=(0, 6))
+        attach_tooltip(self.purge_button, gui_tooltips.CONTROL_HELP["database_purge"])
+        ttk.Button(buttons, text="Close", command=self._close_request).grid(row=0, column=1)
+
+        self.bind("<Escape>", self._on_escape)
+        self.bind("<Button-1>", self._on_click, add="+")
+        self.protocol("WM_DELETE_WINDOW", self._close_request)
+        self.preset.set(self.DEFAULT_PRESET)
+        self._on_preset()
+        self._check_daemon()
+        center_dialog(self, master)
+        self.deiconify()
+        self.grab_set()
+
+    # ----- the period -----
+
+    def _build_period_bar(self, parent: tk.Misc) -> ttk.Frame:
+        """Create the "Period: preset, From, To" bar (From empty = the beginning, To empty = now)."""
+        bar = ttk.Frame(parent)
+        ttk.Label(bar, text="Period:").pack(side="left", padx=(0, 4))
+        labels = [label for label, _days in db_maintenance.PRESETS] + [self.CUSTOM]
+        self.preset = ttk.Combobox(bar, values=labels, state="readonly", width=20)
+        self.preset.pack(side="left", padx=(0, 12))
+        self.preset.bind("<<ComboboxSelected>>", lambda _event: self._on_preset())
+        self.date_entries: dict[str, ttk.Entry] = {}
+        for name, title in (("from", "From"), ("to", "To")):
+            ttk.Label(bar, text=f"{title}:").pack(side="left", padx=(0, 4))
+            entry = ttk.Entry(bar, width=11)
+            entry.pack(side="left")
+            entry.bind("<Return>", lambda _event: self._on_dates_typed())
+            entry.bind("<FocusOut>", lambda _event: self._on_dates_typed())
+            self.date_entries[name] = entry
+            if calendar_module() is not None:
+                button = ttk.Button(bar, text="▾", width=2, command=lambda n=name: self._open_calendar(n))
+                button.pack(side="left")
+                self._calendar_buttons.append(button)
+            ttk.Frame(bar, width=10).pack(side="left")
+        ttk.Label(bar, text="empty From = the beginning, empty To = now", foreground=COLOR_MUTED).pack(side="left")
+        self.period_message = ttk.Label(bar, text="", foreground=COLOR_ERROR)
+        self.period_message.pack(side="left", padx=(12, 0))
+        return bar
+
+    def _on_preset(self) -> None:
+        """A preset was chosen: fill the date fields with what it means ("Custom range" leaves them)."""
+        label = self.preset.get()
+        if label == self.CUSTOM:
+            self.date_entries["from"].focus_set()
+            return
+        days = dict(db_maintenance.PRESETS)[label]
+        today = db_maintenance.today()
+        last = "" if days is None else date.fromordinal(today.toordinal() - days).isoformat()  # as preset_range
+        for name, text in (("from", ""), ("to", last)):
+            self.date_entries[name].delete(0, "end")
+            self.date_entries[name].insert(0, text)
+        self._on_dates_typed(from_preset=True)
+
+    def _on_dates_typed(self, from_preset: bool = False) -> None:
+        """Read the date fields; count again when they are valid and changed, else say what is wrong."""
+        texts = (self.date_entries["from"].get().strip(), self.date_entries["to"].get().strip())
+        if texts == self._applied_dates:
+            return
+        try:
+            window = db_maintenance.parse_range(*texts)
+        except ValueError as exc:
+            self.period_message.configure(text=str(exc))
+            return
+        self.period_message.configure(text="")
+        self._applied_dates = texts
+        self._window = window
+        if not from_preset:
+            matching = [label for label, days in db_maintenance.PRESETS
+                        if db_maintenance.preset_range(days, db_maintenance.today()) == window]
+            self.preset.set(matching[0] if matching else self.CUSTOM)
+        self.note.configure(text=db_maintenance.MIDDLE_RANGE_NOTE if db_maintenance.is_middle_range(window) else "")
+        self._count()
+
+    def _close_picker(self) -> None:
+        """Close the calendar panel if one is open."""
+        if self._picker is not None and self._picker.winfo_exists():
+            self._picker.destroy()
+        self._picker, self._picker_field = None, ""
+
+    def _open_calendar(self, name: str) -> None:
+        """Open the calendar for the From or To field (a second click on its ▾ closes it)."""
+        reopen = self._picker_field != name
+        self._close_picker()
+        if not reopen:
+            return
+        entry = self.date_entries[name]
+        try:
+            initial = stats.parse_date(entry.get())
+        except ValueError:
+            initial = None
+
+        def picked(day: date) -> None:
+            """Write the chosen day into the field and count again."""
+            entry.delete(0, "end")
+            entry.insert(0, day.isoformat())
+            self._picker, self._picker_field = None, ""
+            self._on_dates_typed()
+
+        self._picker, self._picker_field = DatePicker(self, entry, initial, picked), name
+
+    def _on_click(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        """Close the calendar on a click outside it (the ▾ buttons toggle it themselves)."""
+        picker = self._picker
+        if picker is not None and picker.winfo_exists():
+            if not picker.contains(event.widget) and event.widget not in self._calendar_buttons:
+                self._close_picker()
+
+    def _on_escape(self, _event: tk.Event) -> None:  # type: ignore[type-arg]
+        """Escape closes an open calendar first, and the window when there is none."""
+        if self._picker is not None and self._picker.winfo_exists():
+            self._close_picker()
+        else:
+            self._close_request()
+
+    # ----- counting -----
+
+    def _selected(self) -> set[str]:
+        """Return the ticked kinds."""
+        return {key for key, var in self.vars.items() if var.get()}
+
+    def _on_selection(self) -> None:
+        """A box was ticked or cleared: lock Skip details while jobs are ticked, then count again."""
+        jobs = self.vars[db_maintenance.KIND_JOBS].get()
+        details_var = self.vars[db_maintenance.KIND_SKIP_DETAILS]
+        if jobs and not details_var.get():
+            details_var.set(True)  # its trace calls this method again, which then counts
+            return
+        self.checks[db_maintenance.KIND_SKIP_DETAILS].state(["disabled"] if jobs else ["!disabled"])
+        self._count()
+
+    def _count(self) -> None:
+        """Count what the period and the ticks would remove, in a thread (a newer count replaces an older one)."""
+        self._generation += 1
+        generation, window, selected = self._generation, self._window, self._selected()
+        self.total.configure(text="Counting…", foreground=COLOR_MUTED)
+        self._update_purge_button()
+
+        def run() -> None:
+            """Thread body: count, and hand the answer over (Tk is only touched by the main thread)."""
+            try:
+                answer: Any = db_maintenance.preview(window, selected)
+            except Exception as exc:  # a locked or broken database: shown in the window
+                answer = exc
+            self._answers.append((generation, answer))
+
+        threading.Thread(target=run, daemon=True).start()
+        self.after(100, self._poll_count)
+
+    def _poll_count(self) -> None:
+        """Wait for the count thread, then show the newest answer (older ones are dropped)."""
+        if not self.winfo_exists():
+            return
+        if not self._answers:
+            self.after(100, self._poll_count)
+            return
+        generation, answer = self._answers.pop()
+        self._answers.clear()
+        if generation != self._generation:
+            return  # a newer count is still on its way
+        if isinstance(answer, Exception):
+            self._preview = None
+            self.total.configure(text=f"Could not read state.db: {describe_error(answer)}", foreground=COLOR_ERROR)
+        else:
+            self._show_preview(answer)
+        self._update_purge_button()
+
+    def _show_preview(self, preview: db_maintenance.Preview) -> None:
+        """Fill in the numbers per line and the total."""
+        self._preview = preview
+        for line in preview.lines:
+            self.counts[line.key].configure(
+                text=db_maintenance.describe_rows(line.key, line.rows),
+                foreground=COLOR_MUTED if not line.ticked else "",
+            )
+            self.sizes[line.key].configure(text=f"~ {stats.format_bytes(line.bytes)}" if line.bytes >= 1024 else "")
+        self.total.configure(
+            text=f"state.db is {stats.format_bytes(preview.file_bytes)} now. The ticked lines remove "
+                 f"{preview.total_rows:,} rows/dates and free about {stats.format_bytes(preview.total_bytes)} "
+                 "(the exact figure comes after compacting). Pending jobs are always kept.",
+            foreground="",
+        )
+
+    # ----- the daemon -----
+
+    def _check_daemon(self) -> None:
+        """Show whether a daemon runs (every second); purging waits until it has stopped."""
+        if not self.winfo_exists():
+            return
+        try:
+            running = daemon_lock.is_daemon_running()
+        except OSError:
+            running = True  # unknown: be careful
+        if running != self._daemon_running:
+            self._daemon_running = running
+            if running:
+                text = ("Stopping the daemon: the job in progress finishes first…" if self._stopping
+                        else "The daemon is running. It must be stopped before anything is purged.")
+                self.daemon_label.configure(text=text, foreground=COLOR_WARNING)
+                self.stop_button.grid()
+            else:
+                self.daemon_label.configure(text="The daemon is stopped.", foreground=COLOR_OK)
+                self.stop_button.grid_remove()
+            self._update_purge_button()
+        self.after(self.DAEMON_CHECK_MS, self._check_daemon)
+
+    def _stop_daemon(self) -> None:
+        """Ask the daemon to stop (gracefully, like the Stop button of the main window)."""
+        if not messagebox.askyesno(
+            "Stop the daemon", "Stop the daemon now?\n\nThe job in progress finishes first, then it exits.",
+            parent=self,
+        ):
+            return
+        error = gui_daemon.do_stop()
+        if error:
+            self.message.configure(text=error, foreground=COLOR_ERROR)
+            return
+        self._stopping = True
+        self.daemon_label.configure(text="Stopping the daemon: the job in progress finishes first…", foreground=COLOR_WARNING)
+        self.stop_button.state(["disabled"])
+
+    # ----- purging -----
+
+    def _update_purge_button(self) -> None:
+        """Enable Purge… only with a fresh count that removes something, the daemon stopped and nothing running."""
+        ready = (
+            not self._busy and self._daemon_running is False and self._preview is not None
+            and self._preview.total_rows > 0 and self.total.cget("text") != "Counting…"
+        )
+        self.purge_button.state(["!disabled"] if ready else ["disabled"])
+
+    def _confirm_purge(self) -> None:
+        """Ask, naming the period and every ticked line with its count, then purge in a thread."""
+        preview = self._preview
+        if preview is None:
+            return
+        listed = "\n".join(
+            f"  • {line.label}: {db_maintenance.describe_rows(line.key, line.rows)}"
+            for line in preview.lines if line.ticked and line.rows
+        )
+        note = f"\n\n{db_maintenance.MIDDLE_RANGE_NOTE}" if db_maintenance.is_middle_range(self._window) else ""
+        backup = ("A backup is made first." if self.backup_var.get()
+                  else "NO backup is made first: this cannot be undone.")
+        if not messagebox.askyesno(
+            "Purge the database",
+            f"Forget {db_maintenance.describe_period(self._window)}?\n\n{listed}{note}\n\n{backup} "
+            "Pending jobs are kept. state.db is compacted afterwards.",
+            icon="warning", default="no", parent=self,
+        ):
+            return
+        self._busy = True
+        self._update_purge_button()
+        self.message.configure(text="Backing up, purging and compacting…", foreground=COLOR_MUTED)
+        window, selected, backup_first = self._window, self._selected(), bool(self.backup_var.get())
+
+        def run() -> None:
+            """Thread body: purge and hand the result over."""
+            try:
+                answer: Any = db_maintenance.purge(window, selected, backup=backup_first)
+            except Exception as exc:  # shown in the window; a failed backup has deleted nothing
+                answer = exc
+            self._purge_answer.append(answer)
+
+        threading.Thread(target=run, daemon=True).start()
+        self.after(200, self._poll_purge)
+
+    def _poll_purge(self) -> None:
+        """Wait for the purge thread, show what it did, count again and offer to start the daemon."""
+        if not self.winfo_exists():
+            return
+        if not self._purge_answer:
+            self.after(200, self._poll_purge)
+            return
+        answer = self._purge_answer.pop()
+        self._busy = False
+        if isinstance(answer, Exception):
+            self.message.configure(text=describe_error(answer), foreground=COLOR_ERROR)
+            self._count()
+            return
+        text = db_maintenance.format_result(answer)
+        self.message.configure(text=text, foreground=COLOR_OK)
+        self._on_message("Database purged. " + text.splitlines()[-1])
+        self._applied_dates = None
+        self._on_dates_typed(from_preset=True)
+        if not daemon_lock.is_daemon_running() and messagebox.askyesno(
+            "Start the daemon", "The purge is done.\n\nStart the daemon again?", parent=self,
+        ):
+            error = gui_daemon.do_start()
+            self.message.configure(text=text + ("\n" + error if error else "\nThe daemon is starting."),
+                                   foreground=COLOR_ERROR if error else COLOR_OK)
+            self._stopping = False
+            self.stop_button.state(["!disabled"])
+
+    def _close_request(self) -> None:
+        """Close the window, unless a purge is running (it must not be left half-way unseen)."""
+        if self._busy:
+            self.message.configure(text="Wait until the purge has finished.", foreground=COLOR_WARNING)
+            return
+        self._close_picker()
+        self.destroy()
 
 
 class MainWindow(tk.Tk):

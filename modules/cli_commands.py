@@ -42,7 +42,11 @@ from modules.release_fetch import ReleaseFetchError, ReleaseUrlError, fetch_rele
 # Options that only change what another command does, and the commands they work with. Given without one of those
 # commands they would silently do nothing (and the program would carry on polling), so they are rejected instead.
 MODIFIER_COMMANDS: dict[str, tuple[str, ...]] = {
-    "json": ("queue_status", "mapping_validate", "doctor", "perf_report", "stats", "lifecycle_log", "move_complete_to_destination", "repo_overview"),
+    "json": ("queue_status", "mapping_validate", "doctor", "perf_report", "stats", "lifecycle_log", "move_complete_to_destination", "repo_overview", "db_preview"),
+    "db_from": ("db_preview", "db_purge"),
+    "db_to": ("db_preview", "db_purge"),
+    "db_kinds": ("db_preview", "db_purge"),
+    "db_no_backup": ("db_purge",),
     "overview_filter": ("repo_overview",),
     "queue_all": ("queue_status",),
     "queue_limit": ("queue_status",),
@@ -113,6 +117,16 @@ def _stats_date(text: str) -> str:
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from None
     return text
+
+
+def _db_kinds(text: str) -> set[str]:
+    """Parse --db-kinds into the set of kind keys (see db_maintenance.KINDS)."""
+    from modules import db_maintenance  # imported here: no other command needs it
+
+    try:
+        return db_maintenance.parse_kinds(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def parse_cli_args(args: list[str], version: str) -> argparse.Namespace:
@@ -307,6 +321,52 @@ def parse_cli_args(args: list[str], version: str) -> argparse.Namespace:
         help="Mark specific pending job IDs as SUPERSEDED (removes them from pending queue).",
     )
 
+    database_group = parser.add_argument_group(
+        "database maintenance options (forget a period of history; the GUI has the same in Settings -> Database…)"
+    )
+    database_group.add_argument(
+        "--db-preview",
+        action="store_true",
+        help="Show what --db-purge would remove from the period, per kind of data, with sizes (read-only, safe while "
+             "the daemon runs; --json for machine output).",
+    )
+    database_group.add_argument(
+        "--db-purge",
+        action="store_true",
+        help="Forget the period for the kinds given with --db-kinds (required): back up first, delete, clear the "
+             "mapping.json dates of the period, compact state.db. Pending jobs are always kept. The daemon must be "
+             "stopped. With --dry-run it only counts.",
+    )
+    database_group.add_argument(
+        "--db-compact",
+        action="store_true",
+        help="Compact state.db (VACUUM) so space freed by deletes is given back to the disk. The daemon must be stopped.",
+    )
+    database_group.add_argument(
+        "--db-from",
+        type=_stats_date,
+        metavar="YYYY-MM-DD",
+        help="With --db-preview/--db-purge: the first day of the period (included). Left out = the beginning.",
+    )
+    database_group.add_argument(
+        "--db-to",
+        type=_stats_date,
+        metavar="YYYY-MM-DD",
+        help="With --db-preview/--db-purge: the last day of the period (included). Left out = now.",
+    )
+    database_group.add_argument(
+        "--db-kinds",
+        type=_db_kinds,
+        metavar="KINDS|all",
+        help="With --db-preview/--db-purge: comma-separated kinds of data to forget, or all: "
+             "jobs, skip_details, sizes, warnings, completed, skipped, cycles, other_events, mapping_dates.",
+    )
+    database_group.add_argument(
+        "--db-no-backup",
+        action="store_true",
+        help="With --db-purge: do not make a backup first (not recommended).",
+    )
+
     lifecycle_group = parser.add_argument_group("lifecycle log options")
     lifecycle_group.add_argument(
         "--lifecycle-log",
@@ -467,6 +527,10 @@ def handle_cli_command(parsed_args: argparse.Namespace, run_smoke_tests: Callabl
         print(result.message)
         if not result.ok:
             sys.exit(1)
+        return True
+
+    if parsed_args.db_preview or parsed_args.db_purge or parsed_args.db_compact:
+        _handle_database_command(parsed_args)
         return True
 
     if parsed_args.stats:
@@ -849,3 +913,52 @@ def handle_cli_command(parsed_args: argparse.Namespace, run_smoke_tests: Callabl
         return True
 
     return False
+
+
+def _handle_database_command(parsed_args: argparse.Namespace) -> None:
+    """Run --db-preview, --db-purge or --db-compact (exit code 2 for a wrong request, 1 when it failed)."""
+    from modules import db_maintenance  # imported here: no other command needs it
+
+    if parsed_args.db_compact and not (parsed_args.db_preview or parsed_args.db_purge):
+        try:
+            before, after = db_maintenance.compact()
+        except db_maintenance.DaemonRunningError as exc:
+            print(f"--db-compact: {exc}", file=sys.stderr)
+            sys.exit(1)
+        label = "[DRY-RUN] Would compact" if is_dry_run() else "Compacted"
+        print(f"{label} state.db: {db_maintenance.format_bytes(before)} -> {db_maintenance.format_bytes(after)}.")
+        return
+    try:
+        window = db_maintenance.parse_range(parsed_args.db_from or "", parsed_args.db_to or "")
+    except ValueError as exc:  # each date was valid, but the first is after the last
+        print(f"--db-from/--db-to: {exc}", file=sys.stderr)
+        sys.exit(2)
+    if parsed_args.db_preview:
+        kinds = parsed_args.db_kinds if parsed_args.db_kinds is not None else set(db_maintenance.TICKABLE_KEYS)
+        preview = db_maintenance.preview(window, kinds)
+        if parsed_args.json:
+            print(json.dumps({
+                "period": preview.period,
+                "file_bytes": preview.file_bytes,
+                "lines": [
+                    {"kind": line.key, "label": line.label, "rows": line.rows, "bytes": round(line.bytes), "ticked": line.ticked}
+                    for line in preview.lines
+                ],
+            }, indent=2))
+        else:
+            print(db_maintenance.format_preview(preview))
+            if db_maintenance.is_middle_range(window):
+                print("\nNote: " + db_maintenance.MIDDLE_RANGE_NOTE)
+        return
+    if parsed_args.db_kinds is None:
+        print("--db-purge: say what to forget with --db-kinds (for example --db-kinds all); "
+              "--db-preview shows what each kind holds.", file=sys.stderr)
+        sys.exit(2)
+    print(f"Forgetting {db_maintenance.describe_period(window)}: "
+          f"{', '.join(db_maintenance.label_of(key) for key in db_maintenance.KIND_KEYS if key in parsed_args.db_kinds)}.")
+    try:
+        result = db_maintenance.purge(window, parsed_args.db_kinds, backup=not parsed_args.db_no_backup)
+    except (RuntimeError, OSError, sqlite3.Error) as exc:  # DaemonRunningError is a RuntimeError
+        print(f"--db-purge: {exc}", file=sys.stderr)
+        sys.exit(1)
+    print(db_maintenance.format_result(result))

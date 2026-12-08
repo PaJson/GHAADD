@@ -770,6 +770,54 @@ def mark_repository_finalized(
     return update_mapping(_apply)
 
 
+# The daemon-owned dates a database purge forgets: (stamp field, fields cleared with it and their empty value).
+_DAEMON_DATE_FIELDS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("last_notification", {"last_notification": ""}),
+    ("last_finalized", {"last_finalized": "", "last_finalized_file_count": 0}),
+)
+
+
+def _stamp_time(stamp: Any) -> Optional[float]:
+    """Return the epoch time of a mapping stamp (YYYY-MM-DD_HH-MM, local time), or None when it is not one."""
+    try:
+        return datetime.strptime(str(stamp or ""), "%Y-%m-%d_%H-%M").timestamp()
+    except ValueError:
+        return None
+
+
+def _daemon_dates_in(entries: list[dict[str, Any]], start: Optional[float], end: Optional[float]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """(entry, changes) for every daemon-owned date in [start, end) (None = open on that side)."""
+    found = []
+    for entry in entries:
+        for field, changes in _DAEMON_DATE_FIELDS:
+            moment = _stamp_time(entry.get(field))
+            if moment is None or (start is not None and moment < start) or (end is not None and moment >= end):
+                continue
+            found.append((entry, changes))
+    return found
+
+
+def count_daemon_dates_between(start: Optional[float], end: Optional[float]) -> int:
+    """How many Last notification / Last finalized dates in mapping.json fall in [start, end) (read-only)."""
+    return len(_daemon_dates_in(load_mapping()["repositories"], start, end))
+
+
+def clear_daemon_dates_between(start: Optional[float], end: Optional[float]) -> int:
+    """Empty the daemon-owned dates in [start, end) (with Last finalized its file count); return how many.
+
+    Used by the database purge only, which runs with the daemon stopped: the purge forgets the period, so the
+    mapping must not keep showing dates from it.
+    """
+    def _apply(mapping_payload: dict[str, list[dict[str, Any]]]) -> int:
+        """Mutator: clear the dates of the period."""
+        found = _daemon_dates_in(mapping_payload["repositories"], start, end)
+        for entry, changes in found:
+            entry.update(changes)
+        return len(found)
+
+    return update_mapping(_apply)
+
+
 def _reject_non_editable_fields(fields: dict[str, Any]) -> None:
     """Raise ValueError when fields include daemon-owned fields or the entry name."""
     forbidden = (_DAEMON_OWNED_FIELDS | _IDENTITY_FIELDS) & set(fields)
