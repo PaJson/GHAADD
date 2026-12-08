@@ -240,24 +240,29 @@ def load_settings_form() -> dict[str, Any]:
 # ----- status tabs (Warnings / Completed / Folder limits / Unmapped) -----
 
 STATUS_SEEN_SECTION = "gui.status_tabs"
+STATUS_CLEARED_SECTION = "gui.status_tabs_cleared"  # the "Clear view" marks: events up to this id are hidden
 STATUS_REFRESH_MAX_AGE_SECONDS = 30.0
 
 
 class ConfigSeenStore:
-    """Per-tab last-seen event ids, kept in config.json under gui.status_tabs (GUI-side only)."""
+    """Per-tab event ids kept in config.json (GUI-side only): the read marks, or with a section the Clear view marks."""
+
+    def __init__(self, section: str = STATUS_SEEN_SECTION) -> None:
+        """Use the given "gui.<name>" section of config.json."""
+        self._section = section
 
     def load(self) -> dict[str, int]:
-        """Return the remembered last-seen event id per tab from config.json (empty when none)."""
+        """Return the remembered event id per tab from config.json (empty when none)."""
         gui = config_manager.load_config().get("gui")
-        tabs = gui.get("status_tabs") if isinstance(gui, dict) else None
+        tabs = gui.get(self._section.split(".", 1)[1]) if isinstance(gui, dict) else None
         if not isinstance(tabs, dict):
             return {}
         return {str(key): value for key, value in tabs.items() if isinstance(value, int) and not isinstance(value, bool)}
 
     def save(self, seen: dict[str, int]) -> None:
-        """Store the last-seen ids in config.json; a failure only means the read marks are forgotten."""
+        """Store the ids in config.json; a failure only means the marks are forgotten."""
         try:
-            config_manager.set_config_values({f"{STATUS_SEEN_SECTION}.{key}": value for key, value in seen.items()})
+            config_manager.set_config_values({f"{self._section}.{key}": value for key, value in seen.items()})
         except (config_manager.ConfigLockTimeout, config_manager.ConfigUnreadableError, OSError):
             pass  # the read marks just are not remembered this time; never break the GUI over it
 
@@ -274,8 +279,12 @@ class StatusFeed:
         defs: tuple[status_tabs.TabDef, ...] = status_tabs.TAB_DEFS,
         store: Optional[status_tabs.SeenStore] = None,
         clock: Callable[[], float] = time.monotonic,
+        cleared_store: Optional[status_tabs.SeenStore] = None,
     ) -> None:
-        """Set up the status tabs feed: tab definitions, the read-mark store and the mapping cache."""
+        """Set up the status tabs feed: tab definitions, the read-mark store and the mapping cache.
+
+        `cleared_store` keeps the Clear view marks: the GUI passes the config.json one, the viewer none (it lists all).
+        """
         self._clock = clock
         self._mapping_cache: StatCache[dict[str, list[dict[str, Any]]]] = StatCache(
             lambda: [mapping_manager._mapping_file_path()], mapping_manager.load_mapping, clock=clock
@@ -290,6 +299,7 @@ class StatusFeed:
             defs, self._fetch, self._max_id, store if store is not None else ConfigSeenStore(),
             known_repos=self._known_repos,
             existing_ids=self._existing_ids,
+            cleared_store=cleared_store,
         )
         self.defs = defs
 
@@ -330,27 +340,16 @@ class StatusFeed:
         failed, self._new_failed = self._new_failed, []
         return failed
 
-    def count_tab(self, key: str) -> int:
-        """How many stored events the tab lists (all of them, not only the rows on screen)."""
-        return self._purge(key, dry_run=True)
+    def hide_tab(self, key: str) -> int:
+        """Clear a tab's view: hide its rows, delete nothing; returns how many rows were hidden."""
+        return self.model.hide_rows(key)
 
-    def clear_tab(self, key: str) -> int:
-        """Delete the events the tab lists from state.db and empty the tab; returns how many were removed."""
-        removed = self._purge(key, dry_run=False)
-        self.model.clear(key)
+    def show_cleared(self, key: str) -> bool:
+        """Bring back the rows Clear view hid in a tab; False when nothing was hidden."""
+        if not self.model.show_cleared(key):
+            return False
         self._signature = None  # the next refresh looks at the database again
-        return removed
-
-    def _purge(self, key: str, dry_run: bool) -> int:
-        """Delete (or with dry_run only count) the events a tab lists."""
-        tab = next(definition for definition in self.defs if definition.key == key)
-        connection = db_manager.open_database()
-        try:
-            return db_manager.purge_events_for_tab(
-                connection, tab.event_types, tab.categories, tab.exclude_categories, dry_run=dry_run
-            )
-        finally:
-            connection.close()
+        return True
 
     def unmapped(self) -> list[status_tabs.UnmappedRow]:
         """Return the repositories that still have no destination (mapping.json only)."""

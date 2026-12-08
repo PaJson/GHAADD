@@ -1682,6 +1682,7 @@ class StatusTab(ttk.Frame):
         hint: str = "",
         on_mark_read: Optional[Callable[[], None]] = None,
         on_clear: Optional[Callable[[], None]] = None,
+        on_show_cleared: Optional[Callable[[], None]] = None,
         on_check: Optional[Callable[[], None]] = None,
         detail: bool = False,
         filterable: bool = False,
@@ -1756,11 +1757,16 @@ class StatusTab(ttk.Frame):
         if on_mark_read is not None:
             self.mark_read_button = ttk.Button(bottom, text="Mark all read", command=on_mark_read)
             self.mark_read_button.grid(row=0, column=3)
-        self.clear_button: Optional[ttk.Button] = None  # deletes the listed events from state.db
+        self.clear_button: Optional[ttk.Button] = None  # hides the listed rows; state.db is not touched
         if on_clear is not None:
-            self.clear_button = ttk.Button(bottom, text="Clear…", command=on_clear)
+            self.clear_button = ttk.Button(bottom, text="Clear view", command=on_clear)
             self.clear_button.grid(row=0, column=4, padx=(6, 0))
             attach_tooltip(self.clear_button, gui_tooltips.CONTROL_HELP["clear_tab"])
+        self.show_cleared_button: Optional[ttk.Button] = None  # brings back what Clear view hid
+        if on_show_cleared is not None:
+            self.show_cleared_button = ttk.Button(bottom, text="Show cleared", command=on_show_cleared, state="disabled")
+            self.show_cleared_button.grid(row=0, column=5, padx=(6, 0))
+            attach_tooltip(self.show_cleared_button, gui_tooltips.CONTROL_HELP["show_cleared"])
         self.check_button: Optional[ttk.Button] = None  # Folder limits only: the daemon re-counts and drops fixed warnings
         if on_check is not None:
             self.check_button = ttk.Button(bottom, text="Check folders", command=on_check)
@@ -1783,6 +1789,11 @@ class StatusTab(ttk.Frame):
         self.tree.bind("<MouseWheel>", lambda _event: self._hide_tip())
         self.tree.bind("<Configure>", lambda _event: self._schedule_refit())
         self.tree.bind("<ButtonRelease-1>", lambda _event: self._schedule_refit())
+
+    def set_cleared(self, cleared: bool) -> None:
+        """Enable "Show cleared" while Clear view hides rows in this tab."""
+        if self.show_cleared_button is not None:
+            self.show_cleared_button.state(["!disabled"] if cleared else ["disabled"])
 
     # ----- detail pane: the whole text of the selected row (long messages never fit a table cell) -----
 
@@ -3946,7 +3957,7 @@ class MainWindow(tk.Tk):
         )
         self.notebook.add(self.mappings_tab, text="Mappings")
         self.notebook.add(self.log_tab, text="Terminal log")
-        self.status_feed = gui_data.StatusFeed()
+        self.status_feed = gui_data.StatusFeed(cleared_store=gui_data.ConfigSeenStore(gui_data.STATUS_CLEARED_SECTION))
         self._status_tabs: dict[str, StatusTab] = {}
         self._status_titles: dict[str, str] = {}
         self._unmapped_rows: Optional[list[status_tabs.UnmappedRow]] = None  # None = not shown yet, so an empty list still draws its message
@@ -4077,6 +4088,7 @@ class MainWindow(tk.Tk):
             on_mark_read=(lambda key=definition.key: self._mark_status_read(key)) if definition.counter else None,
             # Folder limits has no Clear buttons: a check drops the fixed warnings, the rest stay until fixed
             on_clear=None if definition.key == "limits" else (lambda key=definition.key: self._clear_status_tab(key)),
+            on_show_cleared=None if definition.key == "limits" else (lambda key=definition.key: self._show_cleared(key)),
             on_check=self._on_check_folders if definition.key == "limits" else None,
             detail=True,
             filterable=definition.key in self.FILTERABLE_TABS,
@@ -4263,6 +4275,7 @@ class MainWindow(tk.Tk):
                     self._show_event_rows(key, self._status_tabs[key]._highlight_after)
                     model.mark_read(key)
             self._set_status_title(key, model.title(key))
+            self._status_tabs[key].set_cleared(model.cleared_id(key) > 0)
         if unmapped != self._unmapped_rows:
             self._unmapped_rows = unmapped
             self._status_tabs["unmapped"].set_rows(
@@ -4293,33 +4306,32 @@ class MainWindow(tk.Tk):
         self._set_status_title(key, model.title(key))
 
     def _clear_status_tab(self, key: str) -> None:
-        """Delete the events a tab lists (after a confirmation that names the number)."""
+        """Clear a tab's view: hide its rows (nothing is deleted, "Show cleared" brings them back)."""
         title = next(d.title for d in self.status_feed.defs if d.key == key)
-        try:
-            count = self.status_feed.count_tab(key)
-        except Exception as exc:
-            self.set_status(f"Cannot read the database: {describe_error(exc)}")
-            return
-        if count == 0:
+        hidden = self.status_feed.hide_tab(key)
+        if hidden == 0:
             self.set_status(f"{title}: nothing to clear.")
-            return
-        if not messagebox.askyesno(
-            f"Clear {title}",
-            f"Permanently delete all {count:,} {title.lower()} event(s) from the database?\n\n"
-            f"That is every such event, including older ones this tab does not show "
-            f"(it lists at most the newest {status_tabs.DEFAULT_ROW_LIMIT}, and Folder limits only the latest per repository).\n\n"
-            "Only this event history is removed; downloads, files and the job queue are not touched.",
-            icon="warning", default="no", parent=self,
-        ):
-            return
-        try:
-            removed = self.status_feed.clear_tab(key)
-        except Exception as exc:  # e.g. the database is locked by a busy daemon: nothing was deleted
-            self.set_status(f"Could not clear {title}: {describe_error(exc)}")
             return
         self._show_event_rows(key, None)
         self._set_status_title(key, self.status_feed.model.title(key))
-        self.set_status(f"Cleared {removed:,} {title.lower()} event(s).")
+        self._status_tabs[key].set_cleared(True)
+        self._update_tray_icon()
+        self.set_status(f"{title}: view cleared ({hidden:,} row(s) hidden, nothing deleted; \"Show cleared\" brings them back).")
+
+    def _show_cleared(self, key: str) -> None:
+        """Bring back the rows Clear view hid in a tab."""
+        title = next(d.title for d in self.status_feed.defs if d.key == key)
+        if not self.status_feed.show_cleared(key):
+            return
+        self._status_tabs[key].set_cleared(False)
+        try:
+            self.status_feed.refresh()
+        except Exception as exc:  # a database hiccup: the rows come back at the next tick
+            self.set_status(f"Status tabs unavailable: {describe_error(exc)}")
+            return
+        self._show_event_rows(key, self.status_feed.model.seen_id(key))
+        self._set_status_title(key, self.status_feed.model.title(key))
+        self.set_status(f"{title}: the cleared rows are shown again.")
 
     def _terminal_log_active(self) -> bool:
         """True when somebody can see the Terminal log tab (window not minimized, its tab selected)."""

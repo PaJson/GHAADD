@@ -191,6 +191,47 @@ class ModelTests(unittest.TestCase):
         model.clear("limits")  # cleared (or fixed): the number goes away
         self.assertEqual(model.title("limits"), "Folder limits")
 
+    def test_hiding_rows_marks_them_read_and_hides_older_events_the_tab_never_loaded(self) -> None:
+        cleared = MemoryStore()
+        for number in range(5):
+            self.events.add("WARNING", "API", message=f"w{number}")
+        model = self.model(limit=2, cleared_store=cleared)
+        model.refresh()
+        self.events.add("WARNING", "API", message="unread")
+        model.refresh()
+        self.assertEqual(model.unread("warnings"), 1)
+
+        self.assertEqual(model.hide_rows("warnings"), 2)
+        self.assertEqual((model.rows("warnings"), model.unread("warnings")), ([], 0))
+        self.assertEqual(cleared.data, {"warnings": 6})
+        self.assertEqual(self.store.data["warnings"], 6)
+        self.assertEqual(model.hide_rows("warnings"), 0)  # nothing left to hide
+
+        restarted = self.model(limit=2, cleared_store=cleared)
+        restarted.refresh()
+        self.assertEqual(restarted.rows("warnings"), [])  # w0..w4 stay hidden, not only the two that were shown
+
+    def test_show_cleared_reloads_the_newest_rows(self) -> None:
+        cleared = MemoryStore()
+        for number in range(3):
+            self.events.add("WARNING", "API", message=f"w{number}")
+        model = self.model(cleared_store=cleared)
+        model.refresh()
+        model.hide_rows("warnings")
+        self.assertEqual(model.cleared_id("warnings"), 3)
+        self.assertTrue(model.show_cleared("warnings"))
+        self.assertEqual(cleared.data, {"warnings": 0})
+        model.refresh()
+        self.assertEqual([r.message for r in model.rows("warnings")], ["w2", "w1", "w0"])
+        self.assertFalse(model.show_cleared("warnings"))
+
+    def test_a_cleared_mark_above_the_newest_event_is_dropped(self) -> None:
+        self.events.add("WARNING", "API", message="w")
+        model = self.model(cleared_store=MemoryStore({"warnings": 99}))  # state.db was replaced
+        model.refresh()
+        self.assertEqual(model.cleared_id("warnings"), 0)
+        self.assertEqual(len(model.rows("warnings")), 1)
+
     def test_only_the_limits_tab_counts_rows(self) -> None:
         self.assertEqual([tab.key for tab in status_tabs.TAB_DEFS if tab.count_rows], ["limits"])
 
@@ -527,23 +568,57 @@ class FeedTests(unittest.TestCase):
         self.assertLessEqual(unchanged, 3 * 3)  # at most one settling pass (3 event tabs)
         self.assertGreater(query.call_count, unchanged)
 
-    def test_clearing_a_tab_empties_only_that_tab_and_new_events_still_arrive(self) -> None:
+    def cleared_feed(self) -> gui_data.StatusFeed:
+        return gui_data.StatusFeed(cleared_store=gui_data.ConfigSeenStore(gui_data.STATUS_CLEARED_SECTION))
+
+    def count_events(self) -> int:
+        with closing(db_manager.open_database()) as connection:
+            return int(connection.execute("SELECT COUNT(*) FROM lifecycle_events").fetchone()[0])
+
+    def test_clear_view_hides_only_that_tab_deletes_nothing_and_new_events_still_arrive(self) -> None:
         self.event("WARNING", "API", "w")
         self.event("WARNING", "LIMIT", "l")
         self.event("COMPLETED_MOVE", message="c", repo="o/app")
-        feed = gui_data.StatusFeed()
+        feed = self.cleared_feed()
         feed.refresh()
-        self.assertEqual(feed.count_tab("warnings"), 1)
 
-        self.assertEqual(feed.clear_tab("warnings"), 1)
+        self.assertEqual(feed.hide_tab("warnings"), 1)
         self.assertEqual(feed.model.rows("warnings"), [])
         self.assertEqual(len(feed.model.rows("limits")), 1)
         self.assertEqual(len(feed.model.rows("completed")), 1)
+        self.assertEqual(self.count_events(), 3)  # nothing deleted
 
         self.event("WARNING", "API", "after clearing")
         self.assertIn("warnings", feed.refresh())
         self.assertEqual([row.message for row in feed.model.rows("warnings")], ["after clearing"])
-        self.assertEqual(feed.model.title("warnings"), "Warnings (1)")  # ids are never reused, so it is unread
+        self.assertEqual(feed.model.title("warnings"), "Warnings (1)")
+
+    def test_the_cleared_view_survives_a_restart_and_show_cleared_brings_the_rows_back(self) -> None:
+        self.event("WARNING", "API", "old")
+        feed = self.cleared_feed()
+        feed.refresh()
+        feed.hide_tab("warnings")
+        with open(self.config_path, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["gui"]["status_tabs_cleared"]["warnings"], 1)
+
+        reopened = self.cleared_feed()
+        reopened.refresh()
+        self.assertEqual(reopened.model.rows("warnings"), [])
+        self.assertTrue(reopened.show_cleared("warnings"))
+        reopened.refresh()
+        self.assertEqual([row.message for row in reopened.model.rows("warnings")], ["old"])
+        self.assertEqual(reopened.model.title("warnings"), "Warnings")  # what was cleared counts as read
+        self.assertFalse(reopened.show_cleared("warnings"))  # nothing hidden any more
+
+    def test_a_feed_without_a_cleared_store_lists_everything(self) -> None:
+        self.event("WARNING", "API", "old")
+        self.cleared_feed().refresh()
+        hiding = self.cleared_feed()
+        hiding.refresh()
+        hiding.hide_tab("warnings")
+        viewer_like = gui_data.StatusFeed()  # the web viewer's feed: no Clear view marks
+        viewer_like.refresh()
+        self.assertEqual(len(viewer_like.model.rows("warnings")), 1)
 
     def test_unmapped_list_comes_from_mapping_json(self) -> None:
         feed = gui_data.StatusFeed()

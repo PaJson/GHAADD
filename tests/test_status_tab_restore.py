@@ -31,6 +31,9 @@ class FakeModel:
     def mark_read(self, key: str) -> None:
         self.seen = max(row.id for row in self.all_rows)
 
+    def cleared_id(self, key: str) -> int:
+        return 0
+
     def title(self, key: str) -> str:
         unread = sum(1 for row in self.all_rows if row.id > self.seen)
         return f"Warnings ({unread})" if unread else "Warnings"
@@ -61,6 +64,9 @@ class FakeTab:
 
     def set_highlight_after(self, highlight_after: Optional[int]) -> None:
         self._highlight_after = highlight_after
+
+    def set_cleared(self, cleared: bool) -> None:
+        pass
 
 
 if main_gui is not None:

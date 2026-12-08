@@ -231,6 +231,8 @@ CONTROL_HELP = {
                     "Put \"quotes\" around words that belong together, for example \"queue: due\".",
     "open_log": "Open the log file this tab is following in your default program for .log files "
                 "(usually a text editor).",
-    "clear_tab": "Permanently delete ALL events of this kind from the database, including older ones the tab "
-                 "does not show (it lists the newest 500). Downloads and the job queue are not touched.",
+    "clear_tab": "Empty this tab: from now on it lists only what happens after this click. Nothing is deleted: "
+                 "the events stay in the database (python main.py --lifecycle-log shows them), "
+                 "and \"Show cleared\" brings them back.",
+    "show_cleared": "Show again the rows \"Clear view\" hid in this tab (they were never deleted).",
 }
