@@ -186,7 +186,7 @@ The resulting folder path for this example would be:
 X:\Path\To\Destination\My name for this repository\@GitHub\Nightly
 ```
 
-In other words, the app uses the combination of <destination> + <folder> + <subfolder> as the effective base folder for that repository.
+In other words, the app uses the combination of `<destination>` + `<folder>` + `<subfolder>` as the effective base folder for that repository.
 
 Limit-count folder scope behavior:
 
@@ -260,7 +260,7 @@ CLI options:
   - Add --queue-limit N to control history size (example: --queue-limit 50, --queue-limit 0 for all).
   - Add --queue-hours H to filter to jobs created in the last H hours (example: --queue-hours 24).
   - Add --queue-date YYYY-MM-DD to filter to jobs created on a specific date.
-  - Add --queue-repo-filter TEXT to filter by repository substring (case-insensitive, example: --queue-repo-filter <repository>).
+  - Add --queue-repo-filter TEXT to filter by repository substring (case-insensitive, example: `--queue-repo-filter <repository>`).
   - Add --queue-status-filter STATUS to filter by status (PENDING, COMPLETED, FAILED, SUPERSEDED).
   - Add --queue-report to print a compact summary report (rates, top repos, top skipped items, skip reasons, and a purge-age preview - see below).
     - The purge-age preview shows the oldest/newest purgeable (COMPLETED/FAILED/SUPERSEDED) job's age plus, for common day thresholds (7/30/90/180/365), how many jobs a matching `--purge-jobs --purge-age N` would remove - use this to pick a `--purge-age`/`--purge-oldest` value for `--purge-jobs` before running it for real. Any `--queue-hours`/`--queue-date`/`--queue-repo-filter`/`--queue-status-filter` scoping applies to this preview too.
@@ -510,16 +510,16 @@ Release-type keys are normalized to lowercase with hyphens (for example: release
 
 Downloads are staged under the resolved base path in a working area folder (default: GHAADD):
 
-- <resolved-base-path>/GHAADD/Processing
-- <resolved-base-path>/GHAADD/Complete
-- <resolved-base-path>/GHAADD/Partial
+- `<resolved-base-path>/GHAADD/Processing`
+- `<resolved-base-path>/GHAADD/Complete`
+- `<resolved-base-path>/GHAADD/Partial`
 
 These names are configurable via folders.ghaadd_root, folders.processing, folders.complete, and folders.partial.
 
 Each release is stored under a repository parent folder:
 
-- <resolved-base-path>/GHAADD/Processing/<repo> (<owner>)/<type of release>/<release-folder>
-- <resolved-base-path>/GHAADD/Complete/<repo> (<owner>)/<type of release>/<release-folder>
+- `<resolved-base-path>/GHAADD/Processing/<repo> (<owner>)/<type of release>/<release-folder>`
+- `<resolved-base-path>/GHAADD/Complete/<repo> (<owner>)/<type of release>/<release-folder>`
 
 Behavior:
 
@@ -549,8 +549,8 @@ Source archives are always saved with a " (source)" marker in the filename.
 
 Suffix placement rules:
 
-- .zip source files are renamed to: <name> (source).zip
-- .tar.gz source files are renamed to: <name> (source).tar.gz
+- .zip source files are renamed to: `<name> (source).zip`
+- .tar.gz source files are renamed to: `<name> (source).tar.gz`
 
 Examples:
 
@@ -627,5 +627,5 @@ python -m pyright
 config.json is parsed as strict JSON.
 
 - Standard JSON comments are not allowed.
-- Lines such as // comment or /* comment */ will break parsing.
-- If you need inline notes, use extra keys (for example "_comment") that your code ignores.
+- Lines such as `// comment` or `/* comment */` will break parsing.
+- If you need inline notes, use extra keys (for example `"_comment"`) that your code ignores.
