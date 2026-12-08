@@ -69,7 +69,7 @@ Start it with `python main_gui.py` (add `--theme clam` for coloured table headin
 
 ## Environment Variables
 
-**In the GUI** you do not need to touch any file: the "Gmail & GitHub…" button in the Settings window (beside "Open config.json…") opens a window where you enter the Gmail address, the app password and the optional GitHub token, and choose the mailbox folder. It writes `.env` (keeping its other lines) and `mailbox.folder` in config.json, and its "Test Gmail login" button logs in without saving anything and fills the folder drop-down with your real Gmail folders; "Test token" asks GitHub whether the token is accepted. Under the folder it shows the Gmail filter that fills it (from:(notifications@github.com): skip the inbox, apply the label, never send to spam, never mark as important). The "Internet" menu in that window opens the pages where you create the Gmail app password, switch on 2-step verification and IMAP, set up a filter, and create a GitHub token. A running daemon reads the login when it starts, so the "↻ Restart" button appears after you save. Gmail needs an app password (2-step verification on your Google account), not your normal password; the spaces Google shows in it are dropped. The `.env` file is only readable by its owner on Linux/macOS.
+**In the GUI** you do not need to touch any file: the "Gmail & GitHub…" button in the Settings window (beside "Open config.json…") opens a window where you enter the Gmail address, the app password and the optional GitHub token, and choose the mailbox folder. It writes `.env` (keeping its other lines) and `mailbox.folder` in config.json, and its "Test Gmail login" button logs in without saving anything and fills the folder drop-down with your real Gmail folders; "Test token" asks GitHub whether the token is accepted. Under the folder it shows the Gmail filter that fills it (`from:(notifications@github.com)`: skip the inbox, apply the label, never send to spam, never mark as important). The "Internet" menu in that window opens the pages where you create the Gmail app password, switch on 2-step verification and IMAP, set up a filter, and create a GitHub token. A running daemon reads the login when it starts, so the "↻ Restart" button appears after you save. Gmail needs an app password (2-step verification on your Google account), not your normal password; the spaces Google shows in it are dropped. The `.env` file is only readable by its owner on Linux/macOS.
 
 Or create a .env file in the project root by hand with:
 
@@ -161,20 +161,20 @@ Example:
 
 ```json
 {
-	"repository": "example-org/example-repo",
-	"folder": "My name for this repository",
-	"subfolder": "@GitHub/Nightly",
-	"destination": "X:\\Path\\To\\Destination",
-	"skiplist": [],
-	"recheck_intervals": [3, 10, 30, 120],
-	"limit": 25,
-	"limit_folders": ["Release", "Pre-release"],
-	"sanity_check": "any_tag",
-	"shared_destination": false,
-	"last_notification": "2026-08-08_14-59",
-	"last_finalized": "2026-08-16_15-20",
-	"last_finalized_file_count": 17,
-	"active": true
+  "repository": "example-org/example-repo",
+  "folder": "My name for this repository",
+  "subfolder": "@GitHub/Nightly",
+  "destination": "X:\\Path\\To\\Destination",
+  "skiplist": [],
+  "recheck_intervals": [3, 10, 30, 120],
+  "limit": 25,
+  "limit_folders": ["Release", "Pre-release"],
+  "sanity_check": "any_tag",
+  "shared_destination": false,
+  "last_notification": "2026-08-08_14-59",
+  "last_finalized": "2026-08-16_15-20",
+  "last_finalized_file_count": 17,
+  "active": true
 }
 ```
 
@@ -186,7 +186,7 @@ The resulting folder path for this example would be:
 X:\Path\To\Destination\My name for this repository\@GitHub\Nightly
 ```
 
-In other words, the app uses the combination of <destination> + <folder> + <subfolder> as the effective base folder for that repository.
+In other words, the app uses the combination of `<destination>` + `<folder>` + `<subfolder>` as the effective base folder for that repository.
 
 Limit-count folder scope behavior:
 
@@ -213,8 +213,8 @@ Path note:
 - Do not copy Windows-style paths on Linux/macOS, or POSIX paths on Windows.
 - On Windows, a bare drive like `D:` is drive-relative. Use `D:\\` (or a full path like `D:\\Downloads`) for a drive root.
 - Examples:
-	- Windows: D:\\Users\\YourUser\\Downloads
-	- Linux/macOS: /home/youruser/Downloads
+  - Windows: D:\\Users\\YourUser\\Downloads
+  - Linux/macOS: /home/youruser/Downloads
 
 ## Running
 
@@ -230,7 +230,7 @@ CLI options:
 
 - --drain-queue: Skip email ingestion entirely and repeatedly process only due queue jobs (sleeping until the next pending job's scheduled re-check time between cycles) until the pending queue is fully empty, then exit. Takes precedence over --once and --poll when provided.
 - --run-pending JOB [JOB ...]: Immediately run one or more specific pending jobs by ID, without changing their retry schedule (unlike automatic rechecks, this completes `release_not_found`/SKIP results right away). Example: python main.py --run-pending 23 27.
-- --fetch-release URL: Queue ONE release by its GitHub link (`https://github.com/owner/repo/releases/tag/<tag>`; the releases list, "latest" and a bare repository are refused), for a release you found while browsing or an old one that was never picked up. A repository that is not mapped yet is added without a destination (the Unmapped tab and an UNMAPPED warning ask for one afterwards). The release type (Release/Pre-release) and the commit come from GitHub, the Skiplist and the Active switch are ignored (you asked for it), and the job skips the waiting re-checks: the next poll makes one final check and finalizes it (`--fetch-keep-rechecks` keeps the usual re-checks). A running daemon is asked to poll right away, which is a full cycle like "Poll now" (it also ingests the waiting notification emails and processes every other job that is due, not only this one; a paused daemon still runs that one cycle); without a running daemon the job waits for the next poll (or use `--drain-queue`). It refuses while the daemon is in the middle of a cycle. The GUI's "Fetch…" button in the Polling group does the same. Example: python main.py --fetch-release https://github.com/official-stockfish/Stockfish/releases/tag/sf_18.
+- --fetch-release URL: Queue ONE release by its GitHub link (`https://github.com/owner/repo/releases/tag/<tag>`; the releases list, "latest" and a bare repository are refused), for a release you found while browsing or an old one that was never picked up. A repository that is not mapped yet is added without a destination (the Unmapped tab and an UNMAPPED warning ask for one afterwards). The release type (Release/Pre-release) and the commit come from GitHub, the Skiplist and the Active switch are ignored (you asked for it), and the job skips the waiting re-checks: the next poll makes one final check and finalizes it (`--fetch-keep-rechecks` keeps the usual re-checks). A running daemon is asked to poll right away, which is a full cycle like "Poll now" (it also ingests the waiting notification emails and processes every other job that is due, not only this one; a paused daemon still runs that one cycle); without a running daemon the job waits for the next poll (or use `--drain-queue`). It refuses while the daemon is in the middle of a cycle. The GUI's "Fetch…" button in the Polling group does the same. Example: `python main.py --fetch-release https://github.com/official-stockfish/Stockfish/releases/tag/sf_18`.
 - --poll-one: Make the running daemon poll **one item**: at most one new notification is ingested and at most one queue item is processed (the same as `--single`, which cannot run next to a running daemon because both need its lock), then the countdown restarts. It is the GUI's "Poll one" button and the tray menu's "Poll one item", and like Poll now it works while paused (that one item runs, then it stays paused) and while polling is switched off.
 - --check-folders: Make the running daemon check that every mapped destination exists, count the folders of each repository with a limit and raise missing limit warnings, right away (the GUI's "Check folders" button in the Folder limits tab). The daemon also does this at start and every `destination_check_every_n_polls` polls (0 turns the automatic checks off; the button and flag still work). In between, after every poll, it rechecks only the repositories whose limit settings changed in the mapping (destination, folder name, subfolder, limit or limit folders), so a lowered limit shows up after one poll; folders you add or delete by hand are noticed at the next full check. It runs even while polling is paused.
 - --pause / --resume / --poll-now: Control a running polling daemon from a second terminal (or the GUI). --pause freezes the countdown to the next poll and no poll runs until --resume (a poll cycle already in progress stops at the next safe boundary: the running job or email finishes, the rest wait, and polling restarts immediately on resume); --poll-now makes the daemon poll right away and then restart its countdown (it also works while paused: that one poll runs to the end and the daemon stays paused afterwards). They write a single-row `daemon_control` table in `state.db`; a daemon that is not running reports "nothing to control". Pause is always cleared when a daemon starts.
@@ -243,62 +243,62 @@ CLI options:
 - --doctor: Run environment and cross-platform diagnostics.
 - --repo-overview: Print one line per mapped repository, as the GUI's Mappings table shows it: status, tag, last check, step, next check, files, limit, when a release was last finalized and how many files it had. Read-only and safe while the daemon runs; add --json for machine-readable output (with `last_finalized_file_count` as a number, or null when not known) and --overview-filter TEXT to keep only the repositories whose owner/repo contains TEXT.
 - --perf-report: Print a read-only performance baseline: data sizes and growth (state.db, tables, logs) and how long the routine queries and probes take on your data (config/mapping loads, the queue summary, the GUI's status and table queries, the terminal-log read). Safe to run while the daemon works; add --json for machine-readable output. Run it now and again after weeks of use to see what grows.
-	- Add --json to output the diagnostics report as JSON.
+  - Add --json to output the diagnostics report as JSON.
 - --stats: Print statistics (read-only, safe while the daemon runs; add --json for machine-readable output): how many repositories are mapped, active and inactive; how many jobs, polls, files and how much data per period (last 24 hours, 7, 30 and 365 days, lifetime, with jobs per day); jobs per day for the last 30 days; the 10 busiest repositories (most jobs), the 10 biggest repositories and the 10 biggest single releases (--stats-top N or --stats-top all lists more); with --stats-from and/or --stats-to (YYYY-MM-DD, both days included) the busiest and biggest lists and the per-day series cover only that window and the activity table gets a row for it; the reliability (completed / failed / replaced) and how old the history in state.db is. Sizes are those of the files kept per release (what GHAADD recorded when it fetched them), so a release counts once however often it was re-checked, and files you deleted later are still counted. The GUI shows the same in Tools -> Stats.
 - --backup: Make a backup now into the backup folder (`state.db`, `config.json`, `mapping.json`, and `.env` only when `backup.include_env` is true), whether or not scheduled backups are on. Safe while the daemon runs. Exit code 1 if it fails.
 - --mapping-validate: Validate mapping.json schema and print errors/warnings.
-	- Add --json to output the validation result as JSON.
-	- Includes an advisory warning when two or more repositories resolve to the same destination+folder+subfolder path (often left over after a repository rename).
+  - Add --json to output the validation result as JSON.
+  - Includes an advisory warning when two or more repositories resolve to the same destination+folder+subfolder path (often left over after a repository rename).
 - --move-complete-to-destination: Retry moving repository folders from `Complete` to configured mapping destinations (the GUI's small "↻" button next to Complete does the same). Each moved release is recorded as a `COMPLETED_RELOCATED` event and shows in the Completed tab as "Moved".
-	- Useful when destination storage was unavailable earlier (for example NAS/network issues).
-	- Add --json to output a machine-readable summary.
+  - Useful when destination storage was unavailable earlier (for example NAS/network issues).
+  - Add --json to output a machine-readable summary.
 - --queue-status: Print queue counts, due-now count, next pending job, and recent jobs.
-	- --queue-remove-pending-ids ID [ID ...]: Mark specific pending jobs as SUPERSEDED (removes them from pending queue).
-		- Example: python main.py --queue-remove-pending-ids 23 27 31
-	- Add --json to output machine-readable JSON (example: python main.py --queue-status --json).
-	- Add --queue-all to show all matching jobs instead of the default capped history.
-	- Add --queue-limit N to control history size (example: --queue-limit 50, --queue-limit 0 for all).
-	- Add --queue-hours H to filter to jobs created in the last H hours (example: --queue-hours 24).
-	- Add --queue-date YYYY-MM-DD to filter to jobs created on a specific date.
-	- Add --queue-repo-filter TEXT to filter by repository substring (case-insensitive, example: --queue-repo-filter <repository>).
-	- Add --queue-status-filter STATUS to filter by status (PENDING, COMPLETED, FAILED, SUPERSEDED).
-	- Add --queue-report to print a compact summary report (rates, top repos, top skipped items, skip reasons, and a purge-age preview - see below).
-		- The purge-age preview shows the oldest/newest purgeable (COMPLETED/FAILED/SUPERSEDED) job's age plus, for common day thresholds (7/30/90/180/365), how many jobs a matching `--purge-jobs --purge-age N` would remove - use this to pick a `--purge-age`/`--purge-oldest` value for `--purge-jobs` before running it for real. Any `--queue-hours`/`--queue-date`/`--queue-repo-filter`/`--queue-status-filter` scoping applies to this preview too.
-	- Add --queue-report-only to print only the summary report section.
-	- Add --queue-report-csv [PATH] to export the report section to a CSV file.
-		- When PATH is omitted, a timestamped filename is auto-generated in the current working directory.
-	- Includes per-job file counters: downloaded, skipped, and total items.
-	- JSON output includes previous successful baseline fields on recent successful jobs:
-		- previous_success_tag
-		- previous_success_total_items
-		- file_count_delta_vs_previous_success
-		- The baseline follows each repository's `sanity_check` setting in mapping.json, like the SANITY_CHECK warning: `any_tag` (default) compares with the previous successful release of the repository whatever its tag, `same_tag` only with an earlier run of the same tag, `off` shows no baseline. A job is only compared with releases that finished before it.
-	- Queue status also includes skipped-item detail previews (when available) for listed jobs.
+  - --queue-remove-pending-ids ID [ID ...]: Mark specific pending jobs as SUPERSEDED (removes them from pending queue).
+    - Example: python main.py --queue-remove-pending-ids 23 27 31
+  - Add --json to output machine-readable JSON (example: python main.py --queue-status --json).
+  - Add --queue-all to show all matching jobs instead of the default capped history.
+  - Add --queue-limit N to control history size (example: --queue-limit 50, --queue-limit 0 for all).
+  - Add --queue-hours H to filter to jobs created in the last H hours (example: --queue-hours 24).
+  - Add --queue-date YYYY-MM-DD to filter to jobs created on a specific date.
+  - Add --queue-repo-filter TEXT to filter by repository substring (case-insensitive, example: `--queue-repo-filter <repository>`).
+  - Add --queue-status-filter STATUS to filter by status (PENDING, COMPLETED, FAILED, SUPERSEDED).
+  - Add --queue-report to print a compact summary report (rates, top repos, top skipped items, skip reasons, and a purge-age preview - see below).
+    - The purge-age preview shows the oldest/newest purgeable (COMPLETED/FAILED/SUPERSEDED) job's age plus, for common day thresholds (7/30/90/180/365), how many jobs a matching `--purge-jobs --purge-age N` would remove - use this to pick a `--purge-age`/`--purge-oldest` value for `--purge-jobs` before running it for real. Any `--queue-hours`/`--queue-date`/`--queue-repo-filter`/`--queue-status-filter` scoping applies to this preview too.
+  - Add --queue-report-only to print only the summary report section.
+  - Add --queue-report-csv [PATH] to export the report section to a CSV file.
+    - When PATH is omitted, a timestamped filename is auto-generated in the current working directory.
+  - Includes per-job file counters: downloaded, skipped, and total items.
+  - JSON output includes previous successful baseline fields on recent successful jobs:
+    - previous_success_tag
+    - previous_success_total_items
+    - file_count_delta_vs_previous_success
+    - The baseline follows each repository's `sanity_check` setting in mapping.json, like the SANITY_CHECK warning: `any_tag` (default) compares with the previous successful release of the repository whatever its tag, `same_tag` only with an earlier run of the same tag, `off` shows no baseline. A job is only compared with releases that finished before it.
+  - Queue status also includes skipped-item detail previews (when available) for listed jobs.
 - --lifecycle-log: Print recent lifecycle events (completed moves, superseded partial moves, typed warnings) recorded in state.db.
-	- Add --json to output the events as JSON.
-	- Add --lifecycle-limit N to control how many events are printed (default 20, 0 means all).
-	- Add --lifecycle-type TYPE to filter by event type (COMPLETED_MOVE, COMPLETED_RELOCATED, SKIPPED_INACTIVE, PARTIAL_MOVE, WARNING, CYCLE_SUMMARY).
-	- Add --lifecycle-repo-filter TEXT to filter by repository substring (case-insensitive).
+  - Add --json to output the events as JSON.
+  - Add --lifecycle-limit N to control how many events are printed (default 20, 0 means all).
+  - Add --lifecycle-type TYPE to filter by event type (COMPLETED_MOVE, COMPLETED_RELOCATED, SKIPPED_INACTIVE, PARTIAL_MOVE, WARNING, CYCLE_SUMMARY).
+  - Add --lifecycle-repo-filter TEXT to filter by repository substring (case-insensitive).
 - --db-preview [--db-from YYYY-MM-DD] [--db-to YYYY-MM-DD] [--db-kinds KINDS|all] [--json]: Show what forgetting the period would remove, per kind of data, with an estimated size (read-only, safe while the daemon runs). The dates are included; a missing --db-from means the beginning, a missing --db-to means now. Kinds: jobs, skip_details, sizes, warnings, completed, skipped, cycles, other_events, mapping_dates (default all; the lines that are not given are still counted but not marked).
 - --db-purge --db-kinds KINDS|all [--db-from ...] [--db-to ...] [--db-no-backup]: Forget the period, with the same rules as the GUI's Database window (pending jobs kept, skip details and download memory follow their jobs, mapping.json dates of the period emptied): backs up first, deletes in one transaction, compacts state.db. The daemon must be stopped (exit code 1 otherwise). With --dry-run it only counts.
 - --db-compact: Compact state.db (VACUUM) so the space freed by earlier deletes goes back to the disk. The daemon must be stopped.
 - --purge: Delete lifecycle events (completed moves, superseded partial moves, warnings, cycle summaries) from state.db. This only clears the lifecycle_events table - job_queue/asset_state are untouched. Requires --purge-age.
-	- Add --purge-type TYPE to limit the purge to one event type (COMPLETED_MOVE, COMPLETED_RELOCATED, SKIPPED_INACTIVE, PARTIAL_MOVE, WARNING, CYCLE_SUMMARY). Omit to match every type.
-	- Add --purge-repository TEXT to limit the purge to a repository substring (case-insensitive). Omit to match every repository.
-	- --purge-age DAYS is required: only events at least DAYS old are removed. Use --purge-age 0 to remove every matching event regardless of age - this is a deliberate guard against accidentally wiping everything, since omitting the flag entirely is an error instead of silently defaulting to "all".
-	- Add --dry-run to preview the matching count without deleting anything.
-	- Examples:
-		- python main.py --purge --purge-type WARNING --purge-repository my-repo --purge-age 10 (delete warnings for `my-repo` older than 10 days)
-		- python main.py --purge --purge-type WARNING --purge-age 0 (delete every warning for every repository right now)
+  - Add --purge-type TYPE to limit the purge to one event type (COMPLETED_MOVE, COMPLETED_RELOCATED, SKIPPED_INACTIVE, PARTIAL_MOVE, WARNING, CYCLE_SUMMARY). Omit to match every type.
+  - Add --purge-repository TEXT to limit the purge to a repository substring (case-insensitive). Omit to match every repository.
+  - --purge-age DAYS is required: only events at least DAYS old are removed. Use --purge-age 0 to remove every matching event regardless of age - this is a deliberate guard against accidentally wiping everything, since omitting the flag entirely is an error instead of silently defaulting to "all".
+  - Add --dry-run to preview the matching count without deleting anything.
+  - Examples:
+    - python main.py --purge --purge-type WARNING --purge-repository my-repo --purge-age 10 (delete warnings for `my-repo` older than 10 days)
+    - python main.py --purge --purge-type WARNING --purge-age 0 (delete every warning for every repository right now)
 - --purge-jobs: Delete terminal job_queue rows (COMPLETED/FAILED/SUPERSEDED) from state.db; PENDING jobs are never touched, so the active queue can't be purged by accident. Deleting a job also removes its job_skip_details rows. Requires exactly one of --purge-age or --purge-oldest.
-	- Add --purge-status STATUS to limit the purge to one status (COMPLETED, FAILED, SUPERSEDED). Omit to match every terminal status.
-	- Add --purge-repository TEXT to limit the purge to a repository substring (case-insensitive). Omit to match every repository.
-	- --purge-age DAYS: only delete rows at least this many days old, same semantics as --purge (based on each job's completed_at, falling back to updated_at/created_at). Use --purge-age 0 to remove every matching terminal job right now.
-	- --purge-oldest N: alternative to --purge-age - delete the N oldest matching rows (by the same completed_at/updated_at/created_at fallback) regardless of their age. Useful when you know how many rows you want gone (for example, to shrink a state.db that has grown to 10,000+ jobs) but don't know what --purge-age value achieves that - check --queue-status --queue-report first for an age preview, or just use --purge-oldest directly.
-	- Add --dry-run to preview the matching count without deleting anything.
-	- Examples:
-		- python main.py --purge-jobs --purge-status COMPLETED --purge-age 30 (delete completed jobs older than 30 days)
-		- python main.py --purge-jobs --purge-oldest 2000 --dry-run (preview deleting the 2,000 oldest terminal jobs)
+  - Add --purge-status STATUS to limit the purge to one status (COMPLETED, FAILED, SUPERSEDED). Omit to match every terminal status.
+  - Add --purge-repository TEXT to limit the purge to a repository substring (case-insensitive). Omit to match every repository.
+  - --purge-age DAYS: only delete rows at least this many days old, same semantics as --purge (based on each job's completed_at, falling back to updated_at/created_at). Use --purge-age 0 to remove every matching terminal job right now.
+  - --purge-oldest N: alternative to --purge-age - delete the N oldest matching rows (by the same completed_at/updated_at/created_at fallback) regardless of their age. Useful when you know how many rows you want gone (for example, to shrink a state.db that has grown to 10,000+ jobs) but don't know what --purge-age value achieves that - check --queue-status --queue-report first for an age preview, or just use --purge-oldest directly.
+  - Add --dry-run to preview the matching count without deleting anything.
+  - Examples:
+    - python main.py --purge-jobs --purge-status COMPLETED --purge-age 30 (delete completed jobs older than 30 days)
+    - python main.py --purge-jobs --purge-oldest 2000 --dry-run (preview deleting the 2,000 oldest terminal jobs)
 - --once: Force single-run mode even when polling is enabled.
 - --single: Ingest at most one new notification and process at most one queue item, then exit. Prefers the just-ingested item if a new notification exists; otherwise falls back to the single oldest due job already in the queue. Useful for controlled verification against real data instead of risking hundreds of items in one run.
 - --dry-run: Modifier for --single/--once/--poll/--drain-queue/--purge-state/--purge/--purge-jobs. For run modes, previews what would happen with no writes/deletes: no emails marked as read or moved to Trash, no files downloaded, no changes to state.db (job_queue/asset_state/lifecycle_events) or mapping.json. GitHub API and IMAP reads still happen (read-only) so the preview reflects real data. Fully repeatable - re-running leaves the same state every time. For purge commands, prints the matching count instead of deleting anything. Example: python main.py --single --dry-run.
@@ -308,8 +308,8 @@ CLI options:
 Polling behavior:
 
 - Polling runs when either:
-	- --poll or --daemon is provided, or
-	- polling.enabled is true in config.json.
+  - --poll or --daemon is provided, or
+  - polling.enabled is true in config.json.
 - A plain `python main.py` with polling.enabled false does one ingest-and-process run and exits (as before). `--poll` always polls. `--daemon` with polling.enabled false idles until Poll now (the Settings checkbox "Enable polling" is this setting).
 - --once always overrides polling and runs a single cycle.
 - Polling output includes a computed next poll timestamp.
@@ -321,115 +321,115 @@ Example:
 
 ```json
 {
-	"processing": {
-		"max_emails_to_process": 0,
-		"recheck_intervals_minutes": [5, 15, 60, 360, 720, 1440],
-		"destination_check_every_n_polls": 10,
-		"default_limit": 10
-	},
-	"mailbox": {
-		"folder": "GitHubNotifications"
-	},
-	"state": {
-		"disable_state_persistence": false
-	},
-	"polling": {
-		"enabled": true,
-		"interval_seconds": 300,
-		"jitter_min_seconds": 5,
-		"jitter_max_seconds": 30
-	},
-	"folders": {
-		"ghaadd_root": "GHAADD",
-		"processing": "Processing",
-		"complete": "Complete",
-		"partial": "Partial",
-		"logs": "Logs"
-	},
-	"terminal_log": {
-		"enabled": false,
-		"max_file_mb": 10,
-		"keep_files": 30
-	},
-	"paths": {
-		"default_download_dir": "D:",
-		"default_subfolder": ""
-	},
-	"gui": {
-		"refresh_seconds": 3,
-		"status_message_seconds": 6,
-		"tray": true,
-		"notifications": true,
-		"close_to_tray": false,
-		"dark_mode": false,
-		"start_minimized": false,
-		"start_daemon": false
-	}
+  "processing": {
+    "max_emails_to_process": 0,
+    "recheck_intervals_minutes": [5, 15, 60, 360, 720, 1440],
+    "destination_check_every_n_polls": 10,
+    "default_limit": 10
+  },
+  "mailbox": {
+    "folder": "GitHubNotifications"
+  },
+  "state": {
+    "disable_state_persistence": false
+  },
+  "polling": {
+    "enabled": true,
+    "interval_seconds": 300,
+    "jitter_min_seconds": 5,
+    "jitter_max_seconds": 30
+  },
+  "folders": {
+    "ghaadd_root": "GHAADD",
+    "processing": "Processing",
+    "complete": "Complete",
+    "partial": "Partial",
+    "logs": "Logs"
+  },
+  "terminal_log": {
+    "enabled": false,
+    "max_file_mb": 10,
+    "keep_files": 30
+  },
+  "paths": {
+    "default_download_dir": "D:",
+    "default_subfolder": ""
+  },
+  "gui": {
+    "refresh_seconds": 3,
+    "status_message_seconds": 6,
+    "tray": true,
+    "notifications": true,
+    "close_to_tray": false,
+    "dark_mode": false,
+    "start_minimized": false,
+    "start_daemon": false
+  }
 }
 ```
 
 Key behavior:
 
 - processing.max_emails_to_process
-	- 0 means process all unread notifications.
-	- > 0 limits processing to that many emails per cycle.
+  - 0 means process all unread notifications.
+  - > 0 limits processing to that many emails per cycle.
 - processing.destination_check_every_n_polls
-	- While polling, every Nth poll cycle checks whether each mapped repository destination folder still exists on disk and records a WARNING lifecycle event for any that are missing (for example, after a local folder was moved/renamed without updating mapping.json).
-	- 0 disables the periodic check. Defaults to 10. This check also runs once as part of `--doctor`.
+  - While polling, every Nth poll cycle checks whether each mapped repository destination folder still exists on disk and records a WARNING lifecycle event for any that are missing (for example, after a local folder was moved/renamed without updating mapping.json).
+  - 0 disables the periodic check. Defaults to 10. This check also runs once as part of `--doctor`.
 - processing.default_limit
-	- The `limit` given to a repository entry when it is created (a new notification or the GUI's Add repository). 0 means new entries have no folder limit. Defaults to 10. Existing entries keep their own value. Applies at once, no daemon restart needed.
+  - The `limit` given to a repository entry when it is created (a new notification or the GUI's Add repository). 0 means new entries have no folder limit. Defaults to 10. Existing entries keep their own value. Applies at once, no daemon restart needed.
 - paths.default_subfolder
-	- The `subfolder` given to a new repository entry, appended to the repository folder (for example `@GitHub`). The default is an empty string, which means no subfolder. It must be a relative path (no drive letter, no `..`); anything else falls back to the default (no subfolder). Existing entries keep their own value. Applies at once.
+  - The `subfolder` given to a new repository entry, appended to the repository folder (for example `@GitHub`). The default is an empty string, which means no subfolder. It must be a relative path (no drive letter, no `..`); anything else falls back to the default (no subfolder). Existing entries keep their own value. Applies at once.
 - processing.recheck_intervals_minutes
-	- Re-check cadence list used by the queue system.
-	- Values are interpreted as minutes.
-	- Every queued job is re-checked at each listed age from the original queue time.
-	- Example: [5, 15, 60] means checks at queue time, then at +5, +15, and +60 minutes.
-	- This allows late-added release assets to be discovered in later re-checks.
-	- Invalid or non-positive values are ignored; defaults are used when the list is missing or fully invalid.
-	- Per-repository mapping overrides can replace this cadence for specific repositories.
+  - Re-check cadence list used by the queue system.
+  - Values are interpreted as minutes.
+  - Every queued job is re-checked at each listed age from the original queue time.
+  - Example: [5, 15, 60] means checks at queue time, then at +5, +15, and +60 minutes.
+  - This allows late-added release assets to be discovered in later re-checks.
+  - Invalid or non-positive values are ignored; defaults are used when the list is missing or fully invalid.
+  - Per-repository mapping overrides can replace this cadence for specific repositories.
 - mailbox.folder
-	- Gmail folder used for reading and post-processing notification emails.
-	- Defaults to GitHubNotifications when missing or empty.
+  - Gmail folder used for reading and post-processing notification emails.
+  - Defaults to GitHubNotifications when missing or empty.
 - state.disable_state_persistence
-	- false keeps and uses state.db for duplicate detection.
-	- true disables persistent duplicate state for the run.
+  - false keeps and uses state.db for duplicate detection.
+  - true disables persistent duplicate state for the run.
 - polling.enabled
-	- true (the default) polls on a schedule. false: a daemon started with --daemon (the GUI, the shortcut, start at login) stays idle and polls only on Poll now; a plain `python main.py` does one run and exits; `--poll` still polls. Settings has a checkbox "Enable polling". Changing it makes the GUI offer a daemon restart.
+  - true (the default) polls on a schedule. false: a daemon started with --daemon (the GUI, the shortcut, start at login) stays idle and polls only on Poll now; a plain `python main.py` does one run and exits; `--poll` still polls. Settings has a checkbox "Enable polling". Changing it makes the GUI offer a daemon restart.
 - polling.interval_seconds, polling.jitter_min_seconds, polling.jitter_max_seconds
-	- Next run delay is interval_seconds + random jitter.
+  - Next run delay is interval_seconds + random jitter.
 - folders.ghaadd_root, folders.processing, folders.complete, folders.partial, folders.logs
-	- Folder names used under each resolved base download path.
-	- Defaults are GHAADD, Processing, Complete, Partial, and Logs.
+  - Folder names used under each resolved base download path.
+  - Defaults are GHAADD, Processing, Complete, Partial, and Logs.
 - terminal_log.enabled
-	- false disables terminal output logging.
-	- true writes all terminal output (stdout and stderr) to a .log file for this run. Only real run modes (the polling daemon, --once, --single, --drain-queue) create a log file; --help, --version and the read-only/control commands (--queue-status, --doctor, --pause, ...) do not.
-	- Can be overridden while a polling daemon runs with --log-on / --log-off (or the GUI toggle); the override lasts until the daemon stops.
-	- Log files are written under: paths.default_download_dir/folders.ghaadd_root/folders.logs.
-	- Each run creates a new log file named with app start time (format: YYYYMMDD_HHMMSS.log). This includes short CLI commands such as --queue-status, so they count towards keep_files.
-	- This setting only affects the terminal-output mirror. Lifecycle events (completed moves, superseded partial moves, typed warnings such as API, destination, move, sanity-check, supersede, and premature-finalize) are always recorded in state.db regardless of this setting, and are viewable with --lifecycle-log.
+  - false disables terminal output logging.
+  - true writes all terminal output (stdout and stderr) to a .log file for this run. Only real run modes (the polling daemon, --once, --single, --drain-queue) create a log file; --help, --version and the read-only/control commands (--queue-status, --doctor, --pause, ...) do not.
+  - Can be overridden while a polling daemon runs with --log-on / --log-off (or the GUI toggle); the override lasts until the daemon stops.
+  - Log files are written under: paths.default_download_dir/folders.ghaadd_root/folders.logs.
+  - Each run creates a new log file named with app start time (format: YYYYMMDD_HHMMSS.log). This includes short CLI commands such as --queue-status, so they count towards keep_files.
+  - This setting only affects the terminal-output mirror. Lifecycle events (completed moves, superseded partial moves, typed warnings such as API, destination, move, sanity-check, supersede, and premature-finalize) are always recorded in state.db regardless of this setting, and are viewable with --lifecycle-log.
 - terminal_log.max_file_mb
-	- Size limit per log file in MB (default 10). When the current file reaches it, the daemon continues in a new, newer-named log file (the first line says which file it continues). Lines are never split across files. 0 disables rollover.
+  - Size limit per log file in MB (default 10). When the current file reaches it, the daemon continues in a new, newer-named log file (the first line says which file it continues). Lines are never split across files. 0 disables rollover.
 - backup.enabled, backup.every_hours, backup.keep_files, backup.directory, backup.include_env
-	- Scheduled backups (Settings -> Backup…). `enabled` (default true) lets the daemon back up when the newest backup is older than `every_hours` (default 24, at least 1); it checks at start and after every poll (in idle mode: after every Poll now). `keep_files` (default 14, 0 = keep all) deletes the oldest backups beyond that number. `directory` (default empty = a `backups` folder beside the app files) is where the zips go (`ghaadd_backup_YYYYMMDD_HHMMSS.zip`). `include_env` (default false) adds `.env`. A failed scheduled backup is recorded as a `BACKUP` warning. Changes apply without a daemon restart.
+  - Scheduled backups (Settings -> Backup…). `enabled` (default true) lets the daemon back up when the newest backup is older than `every_hours` (default 24, at least 1); it checks at start and after every poll (in idle mode: after every Poll now). `keep_files` (default 14, 0 = keep all) deletes the oldest backups beyond that number. `directory` (default empty = a `backups` folder beside the app files) is where the zips go (`ghaadd_backup_YYYYMMDD_HHMMSS.zip`). `include_env` (default false) adds `.env`. A failed scheduled backup is recorded as a `BACKUP` warning. Changes apply without a daemon restart.
 - viewer.enabled, viewer.url, viewer.token, viewer.name
-	- Sending read-only snapshots to the web viewer (see "Web viewer" below). `enabled` (default false) starts the push when the daemon starts (`--push-on` / `--push-off` switch it while the daemon runs). `url` is the viewer's address, e.g. `http://192.168.0.100:8888` (no trailing slash needed). `token` is the shared secret (make one with `python main.py --new-viewer-token`). `name` (default: the computer's name) is how this daemon is listed in the viewer. The daemon only connects *out* to this address and opens no port. The address and token are read when the daemon starts.
+  - Sending read-only snapshots to the web viewer (see "Web viewer" below). `enabled` (default false) starts the push when the daemon starts (`--push-on` / `--push-off` switch it while the daemon runs). `url` is the viewer's address, e.g. `http://192.168.0.100:8888` (no trailing slash needed). `token` is the shared secret (make one with `python main.py --new-viewer-token`). `name` (default: the computer's name) is how this daemon is listed in the viewer. The daemon only connects *out* to this address and opens no port. The address and token are read when the daemon starts.
 - gui.refresh_seconds
-	- How often the GUI re-reads the data it shows, in seconds (default 3, allowed 1 to 60). A longer time uses less CPU on a slow machine. Edit config.json by hand; the GUI reads it when it starts. The daemon ignores the `gui` section.
+  - How often the GUI re-reads the data it shows, in seconds (default 3, allowed 1 to 60). A longer time uses less CPU on a slow machine. Edit config.json by hand; the GUI reads it when it starts. The daemon ignores the `gui` section.
 - gui.terminal_log_lines
-	- How many lines the Terminal log tab holds (default 5000, allowed 200 to 100000; before 2.11.0 it was a fixed 1000). When the tab opens it loads that many lines from the end of the newest log file, and it drops the oldest line for each new one beyond it. The filter and the jump on double-click only see these lines. Also a field in Settings → Logging ("Terminal log tab lines"); the GUI reads it when it starts, so a change needs a restart of the GUI.
+  - How many lines the Terminal log tab holds (default 5000, allowed 200 to 100000; before 2.11.0 it was a fixed 1000). When the tab opens it loads that many lines from the end of the newest log file, and it drops the oldest line for each new one beyond it. The filter and the jump on double-click only see these lines. Also a field in Settings → Logging ("Terminal log tab lines"); the GUI reads it when it starts, so a change needs a restart of the GUI.
 - gui.silenced_warning_types
-	- The warning types that never pop up a tray notification (a list; default `["API", "LIMIT", "UNMAPPED"]`). The Warnings tab and its unread counter still show every warning. `API` is "could not resolve a release's current commit from GitHub", which is routine when a release was replaced or removed; `LIMIT` and `UNMAPPED` (a new repository without a destination) are shown in their own tabs (Folder limits, Unmapped), not in the Warnings tab, and always notify; they are greyed out in the list. Change it in Settings → Warning notifications → "Choose warnings…", a checklist of all types with a description each (All / None / Defaults) that has its own Save and Cancel: Save writes `config.json` and applies at once, independently of the Settings window's own Save (Cancel with unsaved ticks asks first). Types are `API`, `SANITY_CHECK`, `SKIPPED`, `MOVE`, `SUPERSEDE_MOVE`, `SUPERSEDE_FINALIZE`, `PREMATURE_FINALIZE`, `FOLDER_RENAMED`, `FOLDER_RENAMED_MOVE`, `FOLDER_RENAMED_MOVED`, `DESTINATION`, `MAPPING`, `UNMAPPED`, `MAILBOX`, `LIMIT`, `BACKUP` (a scheduled backup failed) and `PARTIAL_MOVE` (superseded partial moves, "Partial move" in the tab).
+  - The warning types that never pop up a tray notification (a list; default `["API", "LIMIT", "UNMAPPED"]`). The Warnings tab and its unread counter still show every warning. `API` is "could not resolve a release's current commit from GitHub", which is routine when a release was replaced or removed; `LIMIT` and `UNMAPPED` (a new repository without a destination) are shown in their own tabs (Folder limits, Unmapped), not in the Warnings tab, and always notify; they are greyed out in the list. Change it in Settings → Warning notifications → "Choose warnings…", a checklist of all types with a description each (All / None / Defaults) that has its own Save and Cancel: Save writes `config.json` and applies at once, independently of the Settings window's own Save (Cancel with unsaved ticks asks first). Types are `API`, `SANITY_CHECK`, `SKIPPED`, `MOVE`, `SUPERSEDE_MOVE`, `SUPERSEDE_FINALIZE`, `PREMATURE_FINALIZE`, `FOLDER_RENAMED`, `FOLDER_RENAMED_MOVE`, `FOLDER_RENAMED_MOVED`, `DESTINATION`, `MAPPING`, `UNMAPPED`, `MAILBOX`, `LIMIT`, `BACKUP` (a scheduled backup failed) and `PARTIAL_MOVE` (superseded partial moves, "Partial move" in the tab).
 - gui.dark_mode
-	- The dark color scheme (true/false, default false). Toggled with the "Dark"/"Light" button at the right of the GUI header and saved here when you click it.
+  - The dark color scheme (true/false, default false). Toggled with the "Dark"/"Light" button at the right of the GUI header and saved here when you click it.
 - gui.start_minimized, gui.start_daemon
-	- What the GUI does when it opens (true/false, both default false; both are checkboxes in Settings → Startup). `start_minimized` starts it the way the minimize button leaves it: hidden in the tray when the tray icon is on and `minimize_to_tray` is on, otherwise minimized to the taskbar. `start_daemon` starts the polling daemon if none is running (like the Start button; a running daemon is left alone). `python main_gui.py --minimized` and `--start-daemon` ask for the same for one launch, whatever the settings say.
+  - What the GUI does when it opens (true/false, both default false; both are checkboxes in Settings → Startup). `start_minimized` starts it the way the minimize button leaves it: hidden in the tray when the tray icon is on and `minimize_to_tray` is on, otherwise minimized to the taskbar. `start_daemon` starts the polling daemon if none is running (like the Start button; a running daemon is left alone). `python main_gui.py --minimized` and `--start-daemon` ask for the same for one launch, whatever the settings say.
 - gui.tray, gui.notifications, gui.minimize_to_tray, gui.close_to_tray
-	- Tray icon settings (true/false; they only matter when the optional tray packages are installed). `tray` (default true) switches the icon off; `notifications` (default true) the notifications; `minimize_to_tray` (default true on Windows/macOS, false on Linux) hides the window in the tray when it is minimized; `close_to_tray` (default false) makes the close button hide the window instead of closing the GUI (use the tray menu's Quit). They are checkboxes in Settings → System tray (or edit config.json by hand); the GUI reads them when it starts.
+  - Tray icon settings (true/false; they only matter when the optional tray packages are installed). `tray` (default true) switches the icon off; `notifications` (default true) the notifications; `minimize_to_tray` (default true on Windows/macOS, false on Linux) hides the window in the tray when it is minimized; `close_to_tray` (default false) makes the close button hide the window instead of closing the GUI (use the tray menu's Quit). They are checkboxes in Settings → System tray (or edit config.json by hand); the GUI reads them when it starts.
 - gui.status_message_seconds
-	- How long a message in the GUI's status bar stays before the default text returns, in seconds (default 6, allowed 2 to 60). Same rules as above.
+  - How long a message in the GUI's status bar stays before the default text returns, in seconds (default 6, allowed 2 to 60). Same rules as above.
 - terminal_log.keep_files
-	- Number of log files to keep (default 30, including the current one). The oldest GHAADD log files (names matching YYYYMMDD_HHMMSS.log) beyond this are deleted when the polling daemon starts and after every rollover. 0 keeps everything. Never applied in --dry-run.
+  - Number of log files to keep (default 30, including the current one). The oldest GHAADD log files (names matching YYYYMMDD_HHMMSS.log) beyond this are deleted when the polling daemon starts and after every rollover. 0 keeps everything. Never applied in --dry-run.
 
 ## Web viewer (optional)
 
@@ -510,16 +510,16 @@ Release-type keys are normalized to lowercase with hyphens (for example: release
 
 Downloads are staged under the resolved base path in a working area folder (default: GHAADD):
 
-- <resolved-base-path>/GHAADD/Processing
-- <resolved-base-path>/GHAADD/Complete
-- <resolved-base-path>/GHAADD/Partial
+- `<resolved-base-path>/GHAADD/Processing`
+- `<resolved-base-path>/GHAADD/Complete`
+- `<resolved-base-path>/GHAADD/Partial`
 
 These names are configurable via folders.ghaadd_root, folders.processing, folders.complete, and folders.partial.
 
 Each release is stored under a repository parent folder:
 
-- <resolved-base-path>/GHAADD/Processing/<repo> (<owner>)/<type of release>/<release-folder>
-- <resolved-base-path>/GHAADD/Complete/<repo> (<owner>)/<type of release>/<release-folder>
+- `<resolved-base-path>/GHAADD/Processing/<repo> (<owner>)/<type of release>/<release-folder>`
+- `<resolved-base-path>/GHAADD/Complete/<repo> (<owner>)/<type of release>/<release-folder>`
 
 Behavior:
 
@@ -549,8 +549,8 @@ Source archives are always saved with a " (source)" marker in the filename.
 
 Suffix placement rules:
 
-- .zip source files are renamed to: <name> (source).zip
-- .tar.gz source files are renamed to: <name> (source).tar.gz
+- .zip source files are renamed to: `<name> (source).zip`
+- .tar.gz source files are renamed to: `<name> (source).tar.gz`
 
 Examples:
 
@@ -610,22 +610,22 @@ python -m pyright
 ## Troubleshooting
 
 - Missing Gmail credentials:
-	- Ensure GMAIL_USER and GMAIL_APP_PASSWORD are set in .env.
+  - Ensure GMAIL_USER and GMAIL_APP_PASSWORD are set in .env.
 - No notifications found:
-	- Confirm messages are unread and in mailbox.folder.
+  - Confirm messages are unread and in mailbox.folder.
 - API rate limits or release lookup errors:
-	- Set GITHUB_PAT.
+  - Set GITHUB_PAT.
 - Release "not found" for a private repository:
-	- GitHub answers 404 when the token has no access. Give the token the `repo` scope (classic) or add the repository to a fine-grained token (Contents: Read-only). The scopes of an existing token can be changed without regenerating it.
+  - GitHub answers 404 when the token has no access. Give the token the `repo` scope (classic) or add the repository to a fine-grained token (Contents: Read-only). The scopes of an existing token can be changed without regenerating it.
 - Unexpected duplicates:
-	- Keep state.disable_state_persistence set to false.
+  - Keep state.disable_state_persistence set to false.
 - Fallback subject parser warnings:
-	- If you see "Subject matched fallback parser pattern", save that subject line for parser-rule review.
+  - If you see "Subject matched fallback parser pattern", save that subject line for parser-rule review.
 
 ## Notes About JSON Comments
 
 config.json is parsed as strict JSON.
 
 - Standard JSON comments are not allowed.
-- Lines such as // comment or /* comment */ will break parsing.
-- If you need inline notes, use extra keys (for example "_comment") that your code ignores.
+- Lines such as `// comment` or `/* comment */` will break parsing.
+- If you need inline notes, use extra keys (for example `"_comment"`) that your code ignores.
