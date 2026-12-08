@@ -20,7 +20,7 @@ from datetime import date, datetime
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import filedialog, messagebox, ttk
-from typing import Any, Callable, Iterable, Literal, Optional
+from typing import Any, Callable, Iterable, Literal, Optional, Sequence
 
 from modules import (
     asset_downloader,
@@ -3387,11 +3387,144 @@ class DatePicker(ttk.Frame):
             self._on_pick(chosen)
 
 
+class PeriodBar(ttk.Frame):
+    """The "Period: preset, From, To" bar of the Stats and Database windows, with the optional calendar.
+
+    `presets` are (label, days) and `texts(days, today)` gives a preset's From and To field texts. Every valid
+    change of the period goes to `on_change` (None = everything); a wrong date is shown in the bar instead. The
+    dialog's Escape asks `close_calendar()` first.
+    """
+
+    CUSTOM = "Custom range"
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        dialog: tk.Toplevel,
+        presets: Sequence[tuple[str, Optional[int]]],
+        texts: Callable[[Optional[int], date], tuple[str, str]],
+        on_change: Callable[[Optional[stats.DateRange]], None],
+        hint: str,
+        preset_width: int = 14,
+        today: Callable[[], date] = date.today,
+    ) -> None:
+        """Build the bar inside `master`; the calendar panel opens inside `dialog`."""
+        super().__init__(master)
+        self._dialog = dialog
+        self._presets = dict(presets)
+        self._texts = texts
+        self._on_change = on_change
+        self._today = today
+        self._applied: Optional[tuple[str, str]] = None  # the field texts of the period in force
+        self.window: Optional[stats.DateRange] = None
+        self._picker: Optional[DatePicker] = None
+        self._picker_field = ""
+        self._calendar_buttons: list[tk.Misc] = []
+        ttk.Label(self, text="Period:").pack(side="left", padx=(0, 4))
+        self.preset = ttk.Combobox(self, values=[label for label, _days in presets] + [self.CUSTOM], state="readonly",
+                                   width=preset_width)
+        self.preset.pack(side="left", padx=(0, 12))
+        self.preset.bind("<<ComboboxSelected>>", lambda _event: self._on_preset())
+        self.date_entries: dict[str, ttk.Entry] = {}
+        for name, title in (("from", "From"), ("to", "To")):
+            ttk.Label(self, text=f"{title}:").pack(side="left", padx=(0, 4))
+            entry = ttk.Entry(self, width=11)
+            entry.pack(side="left")
+            entry.bind("<Return>", lambda _event: self._on_dates_typed())
+            entry.bind("<FocusOut>", lambda _event: self._on_dates_typed())
+            self.date_entries[name] = entry
+            if calendar_module() is not None:  # without tkcalendar the typed YYYY-MM-DD field is all there is
+                button = ttk.Button(self, text="▾", width=2, command=lambda n=name: self._open_calendar(n))
+                button.pack(side="left")
+                self._calendar_buttons.append(button)
+            ttk.Frame(self, width=10).pack(side="left")
+        ttk.Label(self, text=hint, foreground=COLOR_MUTED).pack(side="left")
+        self.message = ttk.Label(self, text="", foreground=COLOR_ERROR)
+        self.message.pack(side="left", padx=(12, 0))
+        dialog.bind("<Button-1>", self._on_click, add="+")  # a click anywhere else closes an open calendar
+
+    def select(self, label: str) -> None:
+        """Choose a preset: fill the date fields with what it means and apply the period."""
+        self.preset.set(label)
+        self._on_preset()
+
+    def reapply(self) -> None:
+        """Apply the period again although it did not change (the data behind it did)."""
+        self._applied = None
+        self._on_dates_typed(from_preset=True)
+
+    def close_calendar(self) -> bool:
+        """Close the calendar panel; True when one was open (Escape then does nothing else)."""
+        if self._picker is not None and self._picker.winfo_exists():
+            self._picker.destroy()
+            self._picker, self._picker_field = None, ""
+            return True
+        self._picker, self._picker_field = None, ""
+        return False
+
+    def _on_preset(self) -> None:
+        """A preset was chosen: fill the date fields with what it means ("Custom range" leaves them)."""
+        label = self.preset.get()
+        if label == self.CUSTOM:
+            self.date_entries["from"].focus_set()
+            return
+        for name, text in zip(("from", "to"), self._texts(self._presets[label], self._today())):
+            self.date_entries[name].delete(0, "end")
+            self.date_entries[name].insert(0, text)
+        self._on_dates_typed(from_preset=True)
+
+    def _on_dates_typed(self, from_preset: bool = False) -> None:
+        """Read the date fields; apply the period when it is valid and changed, else say what is wrong."""
+        texts = (self.date_entries["from"].get().strip(), self.date_entries["to"].get().strip())
+        if texts == self._applied:
+            return
+        try:
+            window = stats.date_range(stats.parse_date(texts[0]), stats.parse_date(texts[1]))
+        except ValueError as exc:
+            self.message.configure(text=str(exc))
+            return
+        self.message.configure(text="")
+        self._applied = texts
+        self.window = window
+        if not from_preset:  # typed dates that equal a preset show that preset's name
+            today = self._today()
+            matching = [label for label, days in self._presets.items() if self._texts(days, today) == texts]
+            self.preset.set(matching[0] if matching else self.CUSTOM)
+        self._on_change(window)
+
+    def _open_calendar(self, name: str) -> None:
+        """Open the calendar for the From or To field (a second click on its ▾ closes it) and fill the clicked day in."""
+        reopen = self._picker_field != name
+        self.close_calendar()
+        if not reopen:
+            return
+        entry = self.date_entries[name]
+        try:
+            initial = stats.parse_date(entry.get())
+        except ValueError:
+            initial = None
+
+        def picked(day: date) -> None:
+            """Write the chosen day into the field and apply the period."""
+            entry.delete(0, "end")
+            entry.insert(0, day.isoformat())
+            self._picker, self._picker_field = None, ""
+            self._on_dates_typed()
+
+        self._picker, self._picker_field = DatePicker(self._dialog, entry, initial, picked), name
+
+    def _on_click(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        """Close the calendar on a click outside it (the ▾ buttons toggle it themselves)."""
+        picker = self._picker
+        if picker is not None and picker.winfo_exists():
+            if not picker.contains(event.widget) and event.widget not in self._calendar_buttons:
+                self.close_calendar()
+
+
 class StatsDialog(tk.Toplevel):
     """Statistics about the mapped repositories and the work done so far (the figures of `--stats`)."""
 
     DAILY_BAR = "#0078d4"
-    CUSTOM = "Custom range"
 
     def __init__(self, master: tk.Misc) -> None:
         """Build the Stats window (tabs Overview, Busiest, Biggest, Per day) and start collecting.
@@ -3408,10 +3541,6 @@ class StatsDialog(tk.Toplevel):
         self._data: Optional[dict] = None  # what stats.load() read; every window change re-builds the report from it
         self._result: Optional[dict] = None
         self._range: Optional[stats.DateRange] = None
-        self._applied_dates = ("", "")
-        self._picker: Optional[DatePicker] = None
-        self._picker_field = ""
-        self._calendar_buttons: list[tk.Misc] = []
         self._error: Optional[str] = None
         self._bold = tkfont.nametofont("TkDefaultFont").copy()
         self._bold.configure(weight="bold")
@@ -3420,7 +3549,13 @@ class StatsDialog(tk.Toplevel):
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
         body.rowconfigure(2, weight=1)
-        self._build_period_bar(body).grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        # The period narrows Busiest, Biggest and Per day.
+        self.period_bar = PeriodBar(
+            body, self, stats.PRESETS, stats.preset_texts, self._on_period,
+            hint="dates as YYYY-MM-DD; empty = no limit" if calendar_module() is None else "pick a day or type YYYY-MM-DD",
+        )
+        self.period_bar.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        self.period_bar.select(stats.PRESETS[0][0])
 
         self.notebook = ttk.Notebook(body)
         self.notebook.grid(row=2, column=0, sticky="nsew")
@@ -3484,7 +3619,6 @@ class StatsDialog(tk.Toplevel):
         ttk.Button(buttons, text="Close", command=self.destroy).grid(row=0, column=2)
 
         self.bind("<Escape>", self._on_escape)
-        self.bind("<Button-1>", self._on_click, add="+")  # a click anywhere else closes an open calendar
         self._start()
 
     def _reveal(self) -> None:
@@ -3501,108 +3635,14 @@ class StatsDialog(tk.Toplevel):
 
         reveal_window(self, place)
 
-    def _build_period_bar(self, parent: tk.Misc) -> ttk.Frame:
-        """Create the "Period: preset, From, To" bar that narrows Busiest, Biggest and Per day to a window."""
-        bar = ttk.Frame(parent)
-        ttk.Label(bar, text="Period:").pack(side="left", padx=(0, 4))
-        self.preset = ttk.Combobox(bar, values=[label for label, _days in stats.PRESETS] + [self.CUSTOM], state="readonly",
-                                   width=14)
-        self.preset.current(0)
-        self.preset.pack(side="left", padx=(0, 12))
-        self.preset.bind("<<ComboboxSelected>>", lambda _event: self._on_preset())
-        self.date_entries: dict[str, ttk.Entry] = {}
-        for name, title in (("from", "From"), ("to", "To")):
-            ttk.Label(bar, text=f"{title}:").pack(side="left", padx=(0, 4))
-            entry = ttk.Entry(bar, width=11)
-            entry.pack(side="left")
-            entry.bind("<Return>", lambda _event: self._on_dates_typed())
-            entry.bind("<FocusOut>", lambda _event: self._on_dates_typed())
-            self.date_entries[name] = entry
-            if calendar_module() is not None:  # without tkcalendar the typed YYYY-MM-DD field is all there is
-                button = ttk.Button(bar, text="\u25be", width=2, command=lambda n=name: self._open_calendar(n))
-                button.pack(side="left")
-                self._calendar_buttons.append(button)
-            ttk.Frame(bar, width=10).pack(side="left")
-        hint = "dates as YYYY-MM-DD; empty = no limit" if calendar_module() is None else "pick a day or type YYYY-MM-DD"
-        ttk.Label(bar, text=hint, foreground=COLOR_MUTED).pack(side="left", padx=(0, 12))
-        self.period_message = ttk.Label(bar, text="", foreground=COLOR_ERROR)
-        self.period_message.pack(side="left")
-        return bar
-
-    def _close_picker(self) -> None:
-        """Close the calendar panel if one is open."""
-        if self._picker is not None and self._picker.winfo_exists():
-            self._picker.destroy()
-        self._picker = None
-        self._picker_field = ""
-
     def _on_escape(self, _event: tk.Event) -> None:  # type: ignore[type-arg]
         """Escape closes an open calendar first, and the window when there is none."""
-        if self._picker is not None and self._picker.winfo_exists():
-            self._close_picker()
-        else:
+        if not self.period_bar.close_calendar():
             self.destroy()
 
-    def _on_click(self, event: tk.Event) -> None:  # type: ignore[type-arg]
-        """Close the calendar on a click outside it (the ▾ buttons toggle it themselves)."""
-        picker = self._picker
-        if picker is None or not picker.winfo_exists():
-            return
-        if not picker.contains(event.widget) and event.widget not in self._calendar_buttons:
-            self._close_picker()
-
-    def _open_calendar(self, name: str) -> None:
-        """Open the calendar for the From or To field (a second click on its ▾ closes it) and fill the clicked day in."""
-        reopen = self._picker_field != name
-        self._close_picker()
-        if not reopen:
-            return
-        entry = self.date_entries[name]
-        try:
-            initial = stats.parse_date(entry.get())
-        except ValueError:
-            initial = None
-
-        def picked(day: date) -> None:
-            """Write the chosen day into the field and apply the window."""
-            entry.delete(0, "end")
-            entry.insert(0, day.isoformat())
-            self._picker, self._picker_field = None, ""
-            self._on_dates_typed()
-
-        self._picker, self._picker_field = DatePicker(self, entry, initial, picked), name
-
-    def _on_preset(self) -> None:
-        """A preset was chosen: fill the date fields with what it means and apply it ("Custom range" leaves them)."""
-        label = self.preset.get()
-        if label == self.CUSTOM:
-            self.date_entries["from"].focus_set()
-            return
-        window = stats.preset_range(dict(stats.PRESETS)[label], date.today())
-        first = last = ""
-        if window is not None and window.start is not None:
-            first = datetime.fromtimestamp(window.start).date().isoformat()
-            last = date.today().isoformat()
-        for name, text in (("from", first), ("to", last)):
-            self.date_entries[name].delete(0, "end")
-            self.date_entries[name].insert(0, text)
-        self._on_dates_typed(from_preset=True)
-
-    def _on_dates_typed(self, from_preset: bool = False) -> None:
-        """Read the two date fields; apply the window when they are valid and changed, else say what is wrong."""
-        texts = (self.date_entries["from"].get().strip(), self.date_entries["to"].get().strip())
-        if texts == self._applied_dates:
-            return
-        try:
-            window = stats.date_range(stats.parse_date(texts[0]), stats.parse_date(texts[1]))
-        except ValueError as exc:
-            self.period_message.configure(text=str(exc))
-            return
-        self.period_message.configure(text="")
-        self._applied_dates = texts
+    def _on_period(self, window: Optional[stats.DateRange]) -> None:
+        """The period changed: rebuild the report from the data already loaded (none yet = nothing to do)."""
         self._range = window
-        if not from_preset:
-            self.preset.set(self.CUSTOM if window is not None else stats.PRESETS[0][0])
         if self._data is not None:
             self._rebuild()
 
@@ -3852,7 +3892,6 @@ class DatabaseDialog(tk.Toplevel):
     offers to stop it), backs up first when ticked, compacts state.db afterwards and offers to start the daemon.
     """
 
-    CUSTOM = "Custom range"
     DEFAULT_PRESET = "Older than 365 days"
     DAEMON_CHECK_MS = 1000
 
@@ -3865,10 +3904,6 @@ class DatabaseDialog(tk.Toplevel):
         self.resizable(False, False)
         self._on_message = on_message
         self._window: Optional[stats.DateRange] = None
-        self._applied_dates: Optional[tuple[str, str]] = None
-        self._picker: Optional[DatePicker] = None
-        self._picker_field = ""
-        self._calendar_buttons: list[tk.Misc] = []
         self._generation = 0  # a newer count makes an older one's answer stale
         self._answers: list[tuple[int, Any]] = []  # (generation, Preview or Exception) from the count thread
         self._preview: Optional[db_maintenance.Preview] = None
@@ -3880,7 +3915,11 @@ class DatabaseDialog(tk.Toplevel):
         body = ttk.Frame(self, padding=14)
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
-        self._build_period_bar(body).grid(row=0, column=0, sticky="w")
+        self.period_bar = PeriodBar(
+            body, self, db_maintenance.PRESETS, db_maintenance.preset_texts, self._on_period,
+            hint="empty From = the beginning, empty To = now", preset_width=20, today=db_maintenance.today,
+        )
+        self.period_bar.grid(row=0, column=0, sticky="w")
         self.note = ttk.Label(body, text="", foreground=COLOR_WARNING, wraplength=640, justify="left")
         self.note.grid(row=1, column=0, sticky="w", pady=(6, 0))
 
@@ -3935,10 +3974,8 @@ class DatabaseDialog(tk.Toplevel):
         ttk.Button(buttons, text="Close", command=self._close_request).grid(row=0, column=1)
 
         self.bind("<Escape>", self._on_escape)
-        self.bind("<Button-1>", self._on_click, add="+")
         self.protocol("WM_DELETE_WINDOW", self._close_request)
-        self.preset.set(self.DEFAULT_PRESET)
-        self._on_preset()
+        self.period_bar.select(self.DEFAULT_PRESET)  # counts for the first time
         self._check_daemon()
         center_dialog(self, master)
         self.deiconify()
@@ -3946,105 +3983,15 @@ class DatabaseDialog(tk.Toplevel):
 
     # ----- the period -----
 
-    def _build_period_bar(self, parent: tk.Misc) -> ttk.Frame:
-        """Create the "Period: preset, From, To" bar (From empty = the beginning, To empty = now)."""
-        bar = ttk.Frame(parent)
-        ttk.Label(bar, text="Period:").pack(side="left", padx=(0, 4))
-        labels = [label for label, _days in db_maintenance.PRESETS] + [self.CUSTOM]
-        self.preset = ttk.Combobox(bar, values=labels, state="readonly", width=20)
-        self.preset.pack(side="left", padx=(0, 12))
-        self.preset.bind("<<ComboboxSelected>>", lambda _event: self._on_preset())
-        self.date_entries: dict[str, ttk.Entry] = {}
-        for name, title in (("from", "From"), ("to", "To")):
-            ttk.Label(bar, text=f"{title}:").pack(side="left", padx=(0, 4))
-            entry = ttk.Entry(bar, width=11)
-            entry.pack(side="left")
-            entry.bind("<Return>", lambda _event: self._on_dates_typed())
-            entry.bind("<FocusOut>", lambda _event: self._on_dates_typed())
-            self.date_entries[name] = entry
-            if calendar_module() is not None:
-                button = ttk.Button(bar, text="▾", width=2, command=lambda n=name: self._open_calendar(n))
-                button.pack(side="left")
-                self._calendar_buttons.append(button)
-            ttk.Frame(bar, width=10).pack(side="left")
-        ttk.Label(bar, text="empty From = the beginning, empty To = now", foreground=COLOR_MUTED).pack(side="left")
-        self.period_message = ttk.Label(bar, text="", foreground=COLOR_ERROR)
-        self.period_message.pack(side="left", padx=(12, 0))
-        return bar
-
-    def _on_preset(self) -> None:
-        """A preset was chosen: fill the date fields with what it means ("Custom range" leaves them)."""
-        label = self.preset.get()
-        if label == self.CUSTOM:
-            self.date_entries["from"].focus_set()
-            return
-        days = dict(db_maintenance.PRESETS)[label]
-        today = db_maintenance.today()
-        last = "" if days is None else date.fromordinal(today.toordinal() - days).isoformat()  # as preset_range
-        for name, text in (("from", ""), ("to", last)):
-            self.date_entries[name].delete(0, "end")
-            self.date_entries[name].insert(0, text)
-        self._on_dates_typed(from_preset=True)
-
-    def _on_dates_typed(self, from_preset: bool = False) -> None:
-        """Read the date fields; count again when they are valid and changed, else say what is wrong."""
-        texts = (self.date_entries["from"].get().strip(), self.date_entries["to"].get().strip())
-        if texts == self._applied_dates:
-            return
-        try:
-            window = db_maintenance.parse_range(*texts)
-        except ValueError as exc:
-            self.period_message.configure(text=str(exc))
-            return
-        self.period_message.configure(text="")
-        self._applied_dates = texts
+    def _on_period(self, window: Optional[stats.DateRange]) -> None:
+        """The period changed: show the note for a period in the middle and count again."""
         self._window = window
-        if not from_preset:
-            matching = [label for label, days in db_maintenance.PRESETS
-                        if db_maintenance.preset_range(days, db_maintenance.today()) == window]
-            self.preset.set(matching[0] if matching else self.CUSTOM)
         self.note.configure(text=db_maintenance.MIDDLE_RANGE_NOTE if db_maintenance.is_middle_range(window) else "")
         self._count()
 
-    def _close_picker(self) -> None:
-        """Close the calendar panel if one is open."""
-        if self._picker is not None and self._picker.winfo_exists():
-            self._picker.destroy()
-        self._picker, self._picker_field = None, ""
-
-    def _open_calendar(self, name: str) -> None:
-        """Open the calendar for the From or To field (a second click on its ▾ closes it)."""
-        reopen = self._picker_field != name
-        self._close_picker()
-        if not reopen:
-            return
-        entry = self.date_entries[name]
-        try:
-            initial = stats.parse_date(entry.get())
-        except ValueError:
-            initial = None
-
-        def picked(day: date) -> None:
-            """Write the chosen day into the field and count again."""
-            entry.delete(0, "end")
-            entry.insert(0, day.isoformat())
-            self._picker, self._picker_field = None, ""
-            self._on_dates_typed()
-
-        self._picker, self._picker_field = DatePicker(self, entry, initial, picked), name
-
-    def _on_click(self, event: tk.Event) -> None:  # type: ignore[type-arg]
-        """Close the calendar on a click outside it (the ▾ buttons toggle it themselves)."""
-        picker = self._picker
-        if picker is not None and picker.winfo_exists():
-            if not picker.contains(event.widget) and event.widget not in self._calendar_buttons:
-                self._close_picker()
-
     def _on_escape(self, _event: tk.Event) -> None:  # type: ignore[type-arg]
         """Escape closes an open calendar first, and the window when there is none."""
-        if self._picker is not None and self._picker.winfo_exists():
-            self._close_picker()
-        else:
+        if not self.period_bar.close_calendar():
             self._close_request()
 
     # ----- counting -----
@@ -4214,8 +4161,7 @@ class DatabaseDialog(tk.Toplevel):
         text = db_maintenance.format_result(answer)
         self.message.configure(text=text, foreground=COLOR_OK)
         self._on_message("Database purged. " + text.splitlines()[-1])
-        self._applied_dates = None
-        self._on_dates_typed(from_preset=True)
+        self.period_bar.reapply()  # count again: the data changed, the period did not
         if not daemon_lock.is_daemon_running() and messagebox.askyesno(
             "Start the daemon", "The purge is done.\n\nStart the daemon again?", parent=self,
         ):
@@ -4230,7 +4176,7 @@ class DatabaseDialog(tk.Toplevel):
         if self._busy:
             self.message.configure(text="Wait until the purge has finished.", foreground=COLOR_WARNING)
             return
-        self._close_picker()
+        self.period_bar.close_calendar()
         self.destroy()
 
 

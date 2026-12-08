@@ -297,6 +297,16 @@ class HelperTests(unittest.TestCase):
         self.assertIsNone(window.start)
         self.assertEqual(window.end, datetime(2026, 11, 9).timestamp())  # 2026-11-08 is the last day forgotten
 
+    def test_preset_field_texts_mean_the_same_period_as_the_preset(self) -> None:
+        today = date(2026, 12, 8)
+        self.assertEqual(db_maintenance.preset_texts(None, today), ("", ""))
+        self.assertEqual(db_maintenance.preset_texts(30, today), ("", "2026-11-08"))
+        for _label, days in db_maintenance.PRESETS:  # what the Database window's fields say is what is forgotten
+            self.assertEqual(
+                db_maintenance.parse_range(*db_maintenance.preset_texts(days, today)),
+                db_maintenance.preset_range(days, today),
+            )
+
     def test_a_middle_range_is_recognised(self) -> None:
         self.assertFalse(db_maintenance.is_middle_range(None))
         self.assertFalse(db_maintenance.is_middle_range(until("2026-09-30")))

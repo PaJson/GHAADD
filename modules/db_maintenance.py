@@ -137,6 +137,13 @@ def preset_range(days: Optional[int], today: date) -> Optional[DateRange]:
     return date_range(None, today - timedelta(days=days))
 
 
+def preset_texts(days: Optional[int], today: date) -> tuple[str, str]:
+    """The From and To field texts of an "Older than N days" preset (From empty = the beginning), as preset_range."""
+    if days is None:
+        return "", ""
+    return "", (today - timedelta(days=days)).isoformat()
+
+
 def parse_range(first: str, last: str) -> Optional[DateRange]:
     """Return the period of two YYYY-MM-DD texts (empty = open); ValueError with a plain message when wrong."""
     return date_range(parse_date(first), parse_date(last))
