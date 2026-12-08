@@ -266,6 +266,16 @@ class DateRangeTests(unittest.TestCase):
         assert today is not None
         self.assertEqual(today.label, "2026-10-08 to 2026-10-08")
 
+    def test_preset_field_texts_mean_the_same_period_as_the_preset(self) -> None:
+        today = date(2026, 10, 8)
+        self.assertEqual(stats.preset_texts(None, today), ("", ""))
+        self.assertEqual(stats.preset_texts(7, today), ("2026-10-02", "2026-10-08"))
+        for _label, days in stats.PRESETS:  # what the Stats window's fields say is what the preset means
+            first, last = stats.preset_texts(days, today)
+            self.assertEqual(
+                stats.date_range(stats.parse_date(first), stats.parse_date(last)), stats.preset_range(days, today)
+            )
+
 
 class BuildRangeTests(unittest.TestCase):
     def build(self, window: Any, **overrides: Any) -> Any:

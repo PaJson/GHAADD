@@ -140,6 +140,13 @@ def preset_range(days: Optional[int], today: date) -> Optional[DateRange]:
     return date_range(today - timedelta(days=days - 1), today)
 
 
+def preset_texts(days: Optional[int], today: date) -> tuple[str, str]:
+    """The From and To field texts of a "last N days" preset (both empty for everything), as preset_range."""
+    if days is None:
+        return "", ""
+    return (today - timedelta(days=days - 1)).isoformat(), today.isoformat()
+
+
 def _period_rows(
     jobs: Sequence[tuple[str, str, str, float]],
     cycles: Sequence[float],
