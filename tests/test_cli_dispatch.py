@@ -129,6 +129,71 @@ class DetachedDaemonTests(DispatchTestCase):
         self.assertIn("Could not start the daemon: no python", err)
 
 
+class DatabaseCommandTests(DispatchTestCase):
+    def fake_preview(self) -> Any:
+        from modules import db_maintenance
+
+        line = db_maintenance.Line("jobs", "Finished jobs", 3, 2048.0, True)
+        return db_maintenance.Preview((line,), 4096, "the beginning to 2026-09-30")
+
+    def test_preview_passes_the_period_and_kinds_and_prints_text_or_json(self) -> None:
+        seen: list[Any] = []
+
+        def fake(window: Any, kinds: Any) -> Any:
+            seen.append((window.end if window else None, kinds))
+            return self.fake_preview()
+
+        with mock.patch("modules.db_maintenance.preview", fake):
+            _, text, _ = self.run_cli("--db-preview", "--db-to", "2026-09-30", "--db-kinds", "jobs")
+            _, as_json, _ = self.run_cli("--db-preview", "--json")
+        self.assertIn("Finished jobs", text)
+        self.assertEqual(seen[0][1], {"jobs"})
+        self.assertIsNone(seen[1][0])  # no dates: everything
+        self.assertEqual(json.loads(as_json)["lines"][0]["rows"], 3)
+
+    def test_a_middle_period_gets_the_note(self) -> None:
+        with mock.patch("modules.db_maintenance.preview", lambda window, kinds: self.fake_preview()):
+            _, text, _ = self.run_cli("--db-preview", "--db-from", "2026-01-01", "--db-to", "2026-12-31")
+        self.assertIn("Note:", text)
+
+    def test_purge_needs_kinds(self) -> None:
+        with mock.patch("modules.db_maintenance.purge", self.recorder("purge")), self.assertRaises(SystemExit) as stop:
+            self.run_cli("--db-purge")
+        self.assertEqual(stop.exception.code, 2)
+        self.assertEqual(self.calls, [])
+
+    def test_purge_runs_with_backup_unless_told_not_to(self) -> None:
+        from modules import db_maintenance
+
+        result = db_maintenance.PurgeResult(removed={"jobs": 3}, size_before=4096, size_after=1024)
+        with mock.patch("modules.db_maintenance.purge", self.recorder("purge", result)):
+            _, out, _ = self.run_cli("--db-purge", "--db-kinds", "all")
+            self.run_cli("--db-purge", "--db-kinds", "warnings", "--db-no-backup")
+        self.assertEqual([call[2]["backup"] for call in self.calls], [True, False])
+        self.assertEqual(self.calls[0][1][1], set(db_maintenance.TICKABLE_KEYS))
+        self.assertIn("Removed: finished jobs (3 rows).", out)
+
+    def test_a_running_daemon_is_reported_with_exit_code_1(self) -> None:
+        from modules import db_maintenance
+
+        def refuse(*args: Any, **kwargs: Any) -> Any:
+            raise db_maintenance.DaemonRunningError("stop it first")
+
+        with mock.patch("modules.db_maintenance.purge", refuse), self.assertRaises(SystemExit) as stop:
+            _, _, err = self.run_cli("--db-purge", "--db-kinds", "jobs")
+        self.assertEqual(stop.exception.code, 1)
+
+    def test_compact_alone(self) -> None:
+        with mock.patch("modules.db_maintenance.compact", lambda: (4096, 1024)):
+            _, out, _ = self.run_cli("--db-compact")
+        self.assertIn("Compacted state.db: 4.0 KB -> 1.0 KB.", out)
+
+    def test_unknown_kinds_and_orphan_options_are_refused(self) -> None:
+        for args in (["--db-preview", "--db-kinds", "jobs,nope"], ["--db-kinds", "all"], ["--db-no-backup"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                cli_commands.parse_cli_args(args, "1.0")
+
+
 class ReportCommandTests(DispatchTestCase):
     def test_perf_report_as_text_and_as_json(self) -> None:
         with mock.patch("modules.perf_report.collect", lambda: {"a": 1}), \

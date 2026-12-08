@@ -1795,6 +1795,167 @@ def _archive_job_sizes(connection: sqlite3.Connection, where_clause: str, params
     )
 
 
+# ----- database maintenance: forget a period (the Database window and --db-purge, see db_maintenance) -----
+
+_JOB_DATE = "COALESCE(completed_at, updated_at, created_at)"  # when a finished job counts as "happened"
+MAINTENANCE_TABLES = ("job_queue", "job_skip_details", "lifecycle_events", "asset_state", "job_size_archive")
+
+
+def _range_condition(column: str, start: Optional[float], end: Optional[float]) -> tuple[str, list[Any]]:
+    """SQL for "column within [start, end)" (None = open on that side) and its parameters."""
+    parts, params = [], []
+    if start is not None:
+        parts.append(f"{column} >= ?")
+        params.append(float(start))
+    if end is not None:
+        parts.append(f"{column} < ?")
+        params.append(float(end))
+    return (" AND ".join(parts) or "1 = 1"), params
+
+
+def _event_condition(include: Optional[Sequence[str]], exclude: Sequence[str]) -> tuple[str, list[Any]]:
+    """SQL for the event types of one group: `include` (None = any type) minus `exclude`."""
+    parts, params = [], []
+    if include is not None:
+        parts.append(f"event_type IN ({','.join('?' * len(include))})")
+        params.extend(include)
+    if exclude:
+        parts.append(f"event_type NOT IN ({','.join('?' * len(exclude))})")
+        params.extend(exclude)
+    return (" AND ".join(parts) or "1 = 1"), params
+
+
+def run_maintenance(
+    connection: sqlite3.Connection,
+    start: Optional[float],
+    end: Optional[float],
+    *,
+    jobs: bool,
+    skip_details: bool,
+    sizes: bool,
+    event_groups: Mapping[str, tuple[Optional[Sequence[str]], Sequence[str]]],
+    execute: bool,
+) -> dict[str, int]:
+    """Count (execute False) or delete (True, one transaction) what forgetting the period [start, end) removes.
+
+    Finished jobs go by their finish time, PENDING jobs never; their skip details go with them, and so does the
+    download memory (asset_state) of every release left without any job. Unticked `sizes` keeps the deleted jobs'
+    measured sizes in job_size_archive. Keys: jobs, skip_details, sizes, asset_state and each event group's key.
+    """
+    job_range, job_range_params = _range_condition(_JOB_DATE, start, end)
+    jobs_where = f"status != 'PENDING' AND {job_range}"
+    counts: dict[str, int] = {}
+
+    def scalar(sql: str, params: Sequence[Any]) -> int:
+        """Run a COUNT query and return its number."""
+        return int(connection.execute(sql, params).fetchone()[0] or 0)
+
+    # Skip details: those recorded in the period (when ticked) and those of the deleted jobs.
+    detail_parts, detail_params = [], []
+    if skip_details:
+        recorded, recorded_params = _range_condition("recorded_at", start, end)
+        # A pending job keeps everything it has, its details included.
+        detail_parts.append(f"({recorded} AND job_id NOT IN (SELECT id FROM job_queue WHERE status = 'PENDING'))")
+        detail_params += recorded_params
+    if jobs:
+        detail_parts.append(f"job_id IN (SELECT id FROM job_queue WHERE {jobs_where})")
+        detail_params += job_range_params
+    detail_where = " OR ".join(detail_parts)
+
+    # Releases that lose their last job, plus releases with no job at all whose newest file is in the period.
+    job_key = "LOWER(repo) || '|' || LOWER(tag)"
+    newest_file, newest_params = _range_condition("MAX(COALESCE(local_mtime, last_modified, 0))", start, end)
+    released_keys = f"""
+        SELECT {job_key} FROM job_queue WHERE {jobs_where}
+        EXCEPT
+        SELECT {job_key} FROM job_queue WHERE NOT ({jobs_where})
+        UNION
+        SELECT LOWER(release_key) FROM asset_state GROUP BY LOWER(release_key)
+        HAVING {newest_file} AND LOWER(release_key) NOT IN (SELECT {job_key} FROM job_queue)
+    """
+    released_params = job_range_params + job_range_params + newest_params
+    asset_where = f"LOWER(release_key) IN ({released_keys})"
+
+    # Data volumes: the archive rows of the period and the sizes measured on the jobs of the period (by creation).
+    archive_range, archive_params = _range_condition("created_at", start, end)
+    job_sizes_where = f"folder_bytes IS NOT NULL AND {archive_range}"
+
+    counts["jobs"] = scalar(f"SELECT COUNT(*) FROM job_queue WHERE {jobs_where}", job_range_params) if jobs else 0
+    counts["skip_details"] = (
+        scalar(f"SELECT COUNT(*) FROM job_skip_details WHERE {detail_where}", detail_params) if detail_parts else 0
+    )
+    counts["asset_state"] = (
+        scalar(f"SELECT COUNT(*) FROM asset_state WHERE {asset_where}", released_params) if jobs else 0
+    )
+    counts["sizes"] = (
+        scalar(f"SELECT COUNT(*) FROM job_size_archive WHERE {archive_range}", archive_params)
+        + scalar(f"SELECT COUNT(*) FROM job_queue WHERE {job_sizes_where}", archive_params)
+        if sizes else 0
+    )
+    event_range, event_range_params = _range_condition("created_at", start, end)
+    event_wheres: dict[str, tuple[str, list[Any]]] = {}
+    for key, (include, exclude) in event_groups.items():
+        types, type_params = _event_condition(include, exclude)
+        event_wheres[key] = (f"{types} AND {event_range}", type_params + event_range_params)
+        counts[key] = scalar(f"SELECT COUNT(*) FROM lifecycle_events WHERE {event_wheres[key][0]}", event_wheres[key][1])
+    if not execute:
+        return counts
+
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        if jobs:
+            connection.execute(f"DELETE FROM asset_state WHERE {asset_where}", released_params)
+        if detail_parts:
+            connection.execute(f"DELETE FROM job_skip_details WHERE {detail_where}", detail_params)
+        if sizes:
+            connection.execute(f"DELETE FROM job_size_archive WHERE {archive_range}", archive_params)
+            connection.execute(
+                f"UPDATE job_queue SET folder_bytes = NULL, folder_files = NULL WHERE {job_sizes_where}", archive_params
+            )
+        elif jobs:
+            _archive_job_sizes(connection, f"WHERE {jobs_where}", job_range_params)
+        if jobs:
+            connection.execute(f"DELETE FROM job_queue WHERE {jobs_where}", job_range_params)
+        for where, params in event_wheres.values():
+            connection.execute(f"DELETE FROM lifecycle_events WHERE {where}", params)
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+    return counts
+
+
+def get_maintenance_row_bytes(connection: sqlite3.Connection) -> dict[str, float]:
+    """Estimate how many bytes of state.db one row of each maintained table takes, indexes included (read-only).
+
+    SQLite here has no dbstat table, so it sums the length of every value per table, then scales all tables
+    together to the pages in use: good for "about X MB", not exact. Empty tables get 0.
+    """
+    raw: dict[str, tuple[int, float]] = {}
+    for table in MAINTENANCE_TABLES:
+        columns = [row[1] for row in connection.execute(f"PRAGMA table_info({table})").fetchall()]
+        lengths = " + ".join(f"COALESCE(LENGTH({column}), 0)" for column in columns) or "0"
+        row = connection.execute(f"SELECT COUNT(*), COALESCE(SUM({lengths}), 0) FROM {table}").fetchone()
+        rows = int(row[0] or 0)
+        raw[table] = (rows, float(row[1] or 0) + rows * 8)  # 8: a row's own header and id, roughly
+    page_size = int(connection.execute("PRAGMA page_size").fetchone()[0] or 0)
+    pages = int(connection.execute("PRAGMA page_count").fetchone()[0] or 0)
+    free = int(connection.execute("PRAGMA freelist_count").fetchone()[0] or 0)
+    total_raw = sum(size for _rows, size in raw.values())
+    factor = (pages - free) * page_size / total_raw if total_raw else 0.0
+    return {table: (size / rows * factor if rows else 0.0) for table, (rows, size) in raw.items()}
+
+
+def compact_database(connection: sqlite3.Connection) -> None:
+    """Rebuild state.db without its free pages (VACUUM) and empty the WAL file, so the file really shrinks.
+
+    Needs the database to itself: no other connection may be writing (the caller makes sure the daemon is stopped).
+    """
+    connection.commit()
+    connection.execute("VACUUM")
+    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
 # Daemon control helpers (single row, id = 1).
 def get_daemon_control(connection: sqlite3.Connection) -> tuple[bool, Any, Optional[bool]]:
     """Return (paused, poll_now_request, log_override); defaults when the row doesn't exist yet.
