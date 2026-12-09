@@ -2,9 +2,9 @@
 // Everything not listed here keeps markdownlint's default.
 {
   "default": true,
-  // CLAUDE.md and README.md keep one long line per entry on purpose.
+  // The Markdown files keep one long line per entry on purpose.
   "MD013": false,
-  // A code span may start with a space on purpose: CLAUDE.md shows the folder suffix ` (2)` that way.
+  // A code span may start with a space on purpose: docs/dev/ shows the folder suffix ` (2)` that way.
   "MD038": false,
   // GHAADD_RELEASE_NOTES.md starts with "##": it becomes the GitHub release text, whose title comes from the tag.
   "MD041": false
