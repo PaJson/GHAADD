@@ -32,6 +32,8 @@ class FakeWatcher:
 
     def wait(self, seconds: Any, on_change: Any = None, idle: bool = False) -> Any:
         self.calls.append({"seconds": seconds, "idle": idle})
+        if on_change is not None:
+            on_change(False, None if idle else 999.0)  # what the real wait publishes when it starts
         result = self.results.pop(0)
         if isinstance(result, BaseException):  # a result can also be something that goes wrong in the wait
             raise result
@@ -63,6 +65,12 @@ class IdleLoopTests(unittest.TestCase):
         cycles = []
         FakeViewerPusher.instances = []
         self.watcher_kwargs: dict = {}
+        status: dict = {}
+        self.next_poll_during_cycles: list = []
+
+        def fake_cycle(*_args: Any, **_kwargs: Any) -> None:
+            cycles.append(1)
+            self.next_poll_during_cycles.append(status.get("next_poll_at"))
 
         def fake_database() -> Any:
             return mock.MagicMock()  # a connection that can be closed and used in a with block
@@ -78,8 +86,8 @@ class IdleLoopTests(unittest.TestCase):
                 ("ViewerPusher", FakeViewerPusher),
                 ("get_viewer_settings", lambda: {"enabled": viewer_enabled, "url": "http://v:8888", "token": "t", "name": "pc"}),
                 ("reset_push_override_on_startup", lambda c: None),
-                ("run_ingest_and_queue_cycle", lambda *a, **k: cycles.append(1)),
-                ("update_daemon_status", lambda **k: None),
+                ("run_ingest_and_queue_cycle", fake_cycle),
+                ("update_daemon_status", lambda **k: status.update(k)),
                 ("reset_paused_on_startup", lambda c: None),
                 ("reset_log_override_on_startup", lambda c: None),
                 ("get_destination_check_every_n_polls", lambda: 0),
@@ -133,6 +141,10 @@ class IdleLoopTests(unittest.TestCase):
     def test_stopping_while_idle_polls_nothing(self) -> None:
         watcher, cycles = self.run_loop(["stop"], idle=True)
         self.assertEqual(cycles, [])
+
+    def test_no_old_countdown_is_left_while_a_poll_runs(self) -> None:
+        self.run_loop(["forced", "elapsed", "stop"], idle=False)
+        self.assertEqual(self.next_poll_during_cycles, [None, None, None])  # Poll now too, before its time was up
 
     def test_a_normal_daemon_polls_at_once_and_counts_down(self) -> None:
         watcher, cycles = self.run_loop(["elapsed", "stop"], idle=False)

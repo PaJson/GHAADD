@@ -36,7 +36,7 @@ Process model, control channel, logging, autostart and the CLI.
 
 ## Poll now
 
-- Poll now: `daemon_control.request_poll_now()` (CLI `--poll-now`) stores an epoch stamp; the daemon polls when the stamp differs from the last one it handled, then restarts its countdown.
+- Poll now: `daemon_control.request_poll_now()` (CLI `--poll-now`) stores an epoch stamp; the daemon polls when the stamp differs from the last one it handled, then restarts its countdown. Every cycle starts by clearing `next_poll_at` in the status file, so the GUI and the viewer don't keep counting down to the old time while a forced poll runs.
 - Pause takes effect at safe boundaries inside a running cycle (`should_pause=watcher.checkpoint` between emails and between jobs; a running job always finishes; leftover work stays PENDING/unread and runs right after resume).
 - The daemon only reads the control row (except clearing `paused` at startup) and reports state via the status file.
 
