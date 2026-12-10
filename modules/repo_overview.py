@@ -133,6 +133,11 @@ def format_limit(limit: Any, counted: Optional[Mapping[str, Any]]) -> tuple[str,
     return f"{count} / {allowed}", count > allowed, gui_tooltips.LIMIT_NOTE.format(count=count, allowed=allowed, when=when)
 
 
+def format_limit_cell(text: str, warning: bool) -> str:
+    """The Limit cell as the tables show it: with a warning sign while a folder-limit warning is on record."""
+    return f"\u26a0 {text}".rstrip() if warning else text
+
+
 def format_files(summary: Optional[Mapping[str, Any]]) -> str:
     """Files held for the latest release, e.g. "17", or "8 / 16" while some are still missing.
 

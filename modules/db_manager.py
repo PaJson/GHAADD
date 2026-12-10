@@ -173,6 +173,11 @@ def open_database() -> sqlite3.Connection:
         )
         connection.execute("DROP TABLE lifecycle_events_old")
 
+    # Files of the release a completed move is about (NULL = unknown: other events, and rows from before this column).
+    event_columns = {row["name"] for row in connection.execute("PRAGMA table_info(lifecycle_events)").fetchall()}
+    if "file_count" not in event_columns:
+        connection.execute("ALTER TABLE lifecycle_events ADD COLUMN file_count INTEGER")
+
     # Indexes for queue polling and reporting performance.
     connection.execute(
         """
@@ -1456,16 +1461,17 @@ def insert_lifecycle_event(
     tag: Optional[str] = None,
     commit_hash: Optional[str] = None,
     destination_path: Optional[str] = None,
+    file_count: Optional[int] = None,
 ) -> int:
     """Insert one lifecycle event row and return its row id."""
     cursor = connection.execute(
         """
         INSERT INTO lifecycle_events (
-            event_type, category, repo, tag, commit_hash, destination_path, message, created_at
+            event_type, category, repo, tag, commit_hash, destination_path, message, file_count, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, CAST(strftime('%s', 'now') AS REAL))
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(strftime('%s', 'now') AS REAL))
         """,
-        (event_type, category, repo, tag, commit_hash, destination_path, message),
+        (event_type, category, repo, tag, commit_hash, destination_path, message, file_count),
     )
     connection.commit()
     event_id = cursor.lastrowid
@@ -1563,7 +1569,7 @@ def get_events_for_tab(
     params.append(int(limit))
     rows = connection.execute(
         f"""
-        SELECT id, event_type, category, repo, tag, destination_path, message, created_at
+        SELECT id, event_type, category, repo, tag, destination_path, message, file_count, created_at
         FROM lifecycle_events
         WHERE {' AND '.join(conditions)}
         ORDER BY id DESC

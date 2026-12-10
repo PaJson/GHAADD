@@ -30,6 +30,7 @@ def _record_lifecycle_event(
     tag: Optional[str] = None,
     commit_hash: Optional[str] = None,
     destination_path: Optional[str] = None,
+    file_count: Optional[int] = None,
 ) -> None:
     """Insert one lifecycle event using a short-lived connection.
 
@@ -51,6 +52,7 @@ def _record_lifecycle_event(
             tag=tag,
             commit_hash=commit_hash,
             destination_path=destination_path,
+            file_count=file_count,
         )
     except Exception:
         return
@@ -92,8 +94,9 @@ def log_completed_move(
     tag: str,
     commit: Optional[str],
     destination_path: str,
+    file_count: Optional[int] = None,
 ) -> None:
-    """Record a completed-move lifecycle event."""
+    """Record a completed-move lifecycle event (`file_count` is the release's file count, when known)."""
     commit_label = (commit or "unknown")[:7]
     message = f"Completed [{repo} {tag} ({commit_label})] moved to [{destination_path}]"
     _record_lifecycle_event(
@@ -103,6 +106,7 @@ def log_completed_move(
         tag=tag,
         commit_hash=commit,
         destination_path=destination_path,
+        file_count=file_count,
     )
 
 

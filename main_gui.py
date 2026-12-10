@@ -981,7 +981,7 @@ class MappingsTab(ttk.Frame):
         if key == "icon":
             return STATUS_ICONS.get(row.status, "")
         if key == "limit" and row.limit_warning:
-            return f"⚠ {row.limit}".rstrip()  # a folder-limit warning is on record
+            return repo_overview.format_limit_cell(row.limit, True)  # a folder-limit warning is on record
         return str(getattr(row, key))
 
     def _cell_display(self, row: Any, key: str) -> str:
@@ -4303,6 +4303,7 @@ class MainWindow(tk.Tk):
         self.status_feed = gui_data.StatusFeed(cleared_store=gui_data.ConfigSeenStore(gui_data.STATUS_CLEARED_SECTION))
         self._status_tabs: dict[str, StatusTab] = {}
         self._status_titles: dict[str, str] = {}
+        self._limit_cells: dict[str, str] = {}  # the Folder limits tab's Limit cells as last drawn
         self._unmapped_rows: Optional[list[status_tabs.UnmappedRow]] = None  # None = not shown yet, so an empty list still draws its message
         self._current_status_key: Optional[str] = None
         for definition in status_tabs.TAB_DEFS:
@@ -4383,8 +4384,24 @@ class MainWindow(tk.Tk):
         ("kind", "Type", 175, "w", False),
         ("message", "Message", 420, "w", True),
     )
-    # The Completed tab's third column holds the release tag, not a type: heading and key differ per tab.
+    # Folder limits also shows the count against the limit, as the Mappings table does.
+    LIMIT_COLUMNS: tuple[StatusTab.Column, ...] = (
+        ("time", "Time", 150, "w", False),
+        ("repo", "Repository (owner/repo)", 220, "w", False),
+        ("kind", "Type", 175, "w", False),
+        ("limit", "Limit", 90, "center", False),
+        ("message", "Message", 420, "w", True),
+    )
+    # In Completed and Skipped the third column holds the release tag, not a type: heading and key differ per tab.
     COMPLETED_COLUMNS: tuple[StatusTab.Column, ...] = (
+        ("time", "Time", 150, "w", False),
+        ("repo", "Repository (owner/repo)", 220, "w", False),
+        ("folder", "Name (folder)", 200, "w", False),  # double-click opens the folder
+        ("kind", "Tag", 175, "w", False),
+        ("files", "Files", 55, "center", False),
+        ("message", "Message", 420, "w", True),
+    )
+    SKIPPED_COLUMNS: tuple[StatusTab.Column, ...] = (
         ("time", "Time", 150, "w", False),
         ("repo", "Repository (owner/repo)", 220, "w", False),
         ("folder", "Name (folder)", 200, "w", False),  # double-click opens the folder
@@ -4414,12 +4431,12 @@ class MainWindow(tk.Tk):
                 hint="These repositories were added without a destination (they use default routing). "
                      "Double-click one to set it up in the Mappings tab.",
             )
-        if definition.key in self.FOLDER_TABS:
-            columns = self.COMPLETED_COLUMNS
-        elif definition.key == "warnings":
-            columns = self.WARNING_COLUMNS
-        else:
-            columns = self.EVENT_COLUMNS
+        columns = {
+            "completed": self.COMPLETED_COLUMNS,
+            "skipped": self.SKIPPED_COLUMNS,
+            "warnings": self.WARNING_COLUMNS,
+            "limits": self.LIMIT_COLUMNS,
+        }.get(definition.key, self.EVENT_COLUMNS)
         return StatusTab(
             self.notebook,
             columns,
@@ -4575,7 +4592,7 @@ class MainWindow(tk.Tk):
         self.set_status(f"Opened {folder}")
 
     def _show_event_rows(self, key: str, highlight_after: Optional[int]) -> None:
-        """Fill an event tab with its rows (the Completed tab also gets folder names and tags)."""
+        """Fill an event tab with its rows, in the order of that tab's columns."""
         rows = self.status_feed.model.rows(key)
         if key in self.FOLDER_TABS:
             entries = {
@@ -4583,9 +4600,14 @@ class MainWindow(tk.Tk):
                 for entry in mapping_manager.load_mapping().get("repositories", [])
             }
             table = [
-                (r.time, r.repo, gui_forms.folder_display_name(r.repo, entries.get(r.repo.lower())), r.kind, r.message)
+                (r.time, r.repo, gui_forms.folder_display_name(r.repo, entries.get(r.repo.lower())), r.kind)
+                + ((r.files,) if key == "completed" else ())
+                + (r.message,)
                 for r in rows
             ]
+        elif key == "limits":
+            self._limit_cells = self.status_feed.limit_cells()
+            table = [(r.time, r.repo, r.kind, self._limit_cells.get(r.repo.lower(), ""), r.message) for r in rows]
         elif key == "warnings":
             table = [(r.time, r.repo, r.tag, r.kind, r.message) for r in rows]
         else:
@@ -4617,6 +4639,9 @@ class MainWindow(tk.Tk):
                 if key in changed:  # new rows while the tab is open: shown now, and read at once
                     self._show_event_rows(key, self._status_tabs[key]._highlight_after)
                     model.mark_read(key)
+                elif key == "limits" and self.status_feed.limit_cells() != self._limit_cells:
+                    # A folder check can change the counts without adding or removing a warning.
+                    self._show_event_rows(key, self._status_tabs[key]._highlight_after)
             self._set_status_title(key, model.title(key))
             self._status_tabs[key].set_cleared(model.cleared_id(key) > 0)
         if unmapped != self._unmapped_rows:
