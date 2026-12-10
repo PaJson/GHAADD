@@ -406,6 +406,9 @@ def run_polling_loop(
             started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             print(f"=== {'Single poll' if single_next else 'Poll cycle'} {cycle} @ {started} ===")
             watcher.begin_cycle()
+            if control_enabled:
+                # Poll now ends the wait early: without this the GUI keeps counting down to the old time.
+                update_daemon_status(next_poll_at=None)
             if single_next:
                 run_single_cycle(connection, GITHUB_TOKEN)  # at most one notification and one queue item
                 single_next = False
