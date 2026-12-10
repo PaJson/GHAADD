@@ -36,7 +36,8 @@ The Tkinter window, its tabs and dialogs, and the tray.
 - Message cells: `compact_message(message, repo)` is what an event tab's Message CELL shows (`MainWindow._show_event_rows` -> `StatusTab.set_rows(shown=)`): the row's own repository is dropped ("for owner/repo", "'owner/repo'" go as a whole; names are matched as whole names, escaped), hashes of 32+ hex characters keep 10 plus "…", a path keeps its drive/root and its last two folders; the detail pane, Copy text, the filter and the hover box keep the FULL text, and nothing stored changes.
 - The Repository column was deliberately left at its width (it is about as wide as the longest names).
 - Tag column: the Warnings tab alone has one (`MainWindow.WARNING_COLUMNS`: Time, Repository, Tag, Type, Message) from `StatusRow.tag` (the event's stored tag; empty for warnings before 2.17 and those about no release); its cell goes through `compact_message` too, so a commit-hash tag is cut to 10 characters plus "…".
-- The Folder limits tab keeps `EVENT_COLUMNS` (its warnings are about a repository, not a release).
+- The Completed tab alone has a Files column (`MainWindow.COMPLETED_COLUMNS`; Skipped has `SKIPPED_COLUMNS`): the release's file count from `lifecycle_events.file_count`, stored when the release is finalized. It reads "-" for events from before the column existed and for "Moved" rows; it is deliberately not guessed from `job_queue` or the folder.
+- The Folder limits tab (`LIMIT_COLUMNS`) has no Tag column (its warnings are about a repository, not a release) but a Limit column that reads like the Mappings one (`StatusFeed.limit_cells`, `repo_overview.format_limit_cell`). It shows the latest count, not the one in the warning's message, and is redrawn when a folder check changes it.
 
 ## Terminal log tail
 

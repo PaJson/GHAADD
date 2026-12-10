@@ -26,7 +26,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable, Iterable, Mapping, Optional, Protocol, Sequence
 
-from modules.repo_overview import format_tag
+from modules.repo_overview import format_file_count, format_tag
 from modules.warning_types import OWN_TAB_TYPES
 
 DEFAULT_ROW_LIMIT = 500
@@ -110,6 +110,7 @@ class StatusRow:
     message: str
     earlier: int = 0  # older rows of the same repository folded into this one
     tag: str = ""  # the event's stored tag ("" for warnings before 2.17 and those about no release)
+    files: str = ""  # files of the completed release ("-" = the event does not say)
 
 
 @dataclass(frozen=True)
@@ -456,5 +457,6 @@ class StatusTabsModel:
             repo=repo,
             kind=kind,
             tag=str(event.get("tag") or ""),
+            files=format_file_count(event.get("file_count")),
             message=message,
         )

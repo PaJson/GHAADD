@@ -351,6 +351,19 @@ class StatusFeed:
         self._signature = None  # the next refresh looks at the database again
         return True
 
+    def limit_cells(self) -> dict[str, str]:
+        """{lower-cased repo: Limit cell} as the Mappings table shows it, for the Folder limits tab's rows."""
+        try:
+            counts = _counts_cache.get()
+        except Exception:  # without the counts the cell is just the limit
+            counts = {}
+        cells = {}
+        for entry in self._mapping_cache.get()["repositories"]:
+            key = str(entry.get("repository") or "").strip().lower()
+            text = repo_overview.format_limit(entry.get("limit"), counts.get(key))[0]
+            cells[key] = repo_overview.format_limit_cell(text, True)  # every row of that tab is a warning
+        return cells
+
     def unmapped(self) -> list[status_tabs.UnmappedRow]:
         """Return the repositories that still have no destination (mapping.json only)."""
         return status_tabs.unmapped_rows(self._mapping_cache.get()["repositories"])

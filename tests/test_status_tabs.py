@@ -526,6 +526,25 @@ class FeedTests(unittest.TestCase):
     def event(self, event_type: Any, category: Any = None, message: str = "m", repo: Any = None) -> None:
         db_manager.insert_lifecycle_event(self.daemon, event_type, message, category=category, repo=repo)
 
+    def test_a_completed_row_shows_the_stored_file_count(self) -> None:
+        feed = gui_data.StatusFeed()
+        feed.refresh()
+        db_manager.insert_lifecycle_event(self.daemon, "COMPLETED_MOVE", "m", repo="o/app", file_count=17)
+        self.event("COMPLETED_MOVE", repo="o/app")  # an event from before the count was stored
+        feed.refresh()
+        self.assertEqual([row.files for row in feed.model.rows("completed")], ["-", "17"])
+
+    def test_limit_cells_read_like_the_mappings_column(self) -> None:
+        with open(self.mapping_path, "w", encoding="utf-8") as handle:
+            json.dump({"repositories": [
+                {"repository": "O/App", "destination": "K:\\Apps", "limit": 15},
+                {"repository": "o/new", "destination": "", "limit": 3},
+            ]}, handle)
+        db_manager.set_folder_count(self.daemon, "O/App", 17, 1000.0)
+        gui_data._counts_cache.invalidate()
+        cells = gui_data.StatusFeed().limit_cells()
+        self.assertEqual(cells, {"o/app": "\u26a0 17 / 15", "o/new": "\u26a0 3"})
+
     def test_events_flow_from_state_db_to_tab_titles(self) -> None:
         self.event("WARNING", "API", "old warning")
         feed = gui_data.StatusFeed()

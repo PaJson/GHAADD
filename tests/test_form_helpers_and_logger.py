@@ -118,6 +118,15 @@ class LifecycleLoggerTests(LoggerTestCase):
         self.assertEqual(event["message"], "Completed [o/app v1 (abcdef1)] moved to [X:\\dest\\rel]")
         self.assertEqual(event["commit_hash"], "abcdef1234567")
 
+    def test_a_completed_move_keeps_the_file_count(self) -> None:
+        lifecycle_logger.log_completed_move("o/app", "v1", None, "a", file_count=17)
+        connection = db_manager.open_database()
+        try:
+            (event,) = db_manager.get_events_for_tab(connection, ("COMPLETED_MOVE",))
+        finally:
+            connection.close()
+        self.assertEqual(event["file_count"], 17)
+
     def test_a_partial_move_and_an_unknown_commit(self) -> None:
         lifecycle_logger.log_partial_move("o/app", "v1", None, "X:\\partial")
         (event,) = lifecycle_logger.list_lifecycle_events()

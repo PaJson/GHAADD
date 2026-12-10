@@ -101,7 +101,8 @@ class WorkerTestCase(unittest.TestCase):
             (queue_worker, "move_processing_folder_to_complete", move_complete),
             (queue_worker, "move_processing_folder_to_partial", move_partial),
             (queue_worker, "log_warning", lambda kind, message, **_kw: self.calls["warnings"].append((kind, message))),
-            (queue_worker, "log_completed_move", lambda *args: self.calls["completed_logs"].append(args)),
+            (queue_worker, "log_completed_move",
+             lambda *args, **_kwargs: self.calls["completed_logs"].append(args)),
             (queue_worker, "log_partial_move", lambda *args: self.calls["partial_logs"].append(args)),
         )
         for target, name, value in patches:

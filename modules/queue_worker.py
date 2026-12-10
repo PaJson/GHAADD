@@ -85,7 +85,8 @@ def _finalize_staged_release_folder(
     """Move a terminal job's staging folder from Processing to complete destination.
 
     With a `connection` and `job_id`, the finished folder's size is stored on the job (what the Stats window reports).
-    `total_items` (the release's file count) goes into mapping.json as `last_finalized_file_count`.
+    `total_items` (the release's file count) goes into mapping.json as `last_finalized_file_count` and into the
+    completed-move event (the GUI's Files column).
     """
     if not working_dir:
         return None
@@ -103,7 +104,7 @@ def _finalize_staged_release_folder(
         if repo:
             mark_repository_finalized(repo, file_count=total_items)
         if write_complete_log and repo and tag:
-            log_completed_move(repo, tag, commit, done_dir)
+            log_completed_move(repo, tag, commit, done_dir, file_count=total_items)
 
     return done_dir
 
