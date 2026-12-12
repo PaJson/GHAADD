@@ -123,6 +123,11 @@ In the header, left of the status pill, a small green dot flashes once each time
 
 Old numbers are never shown: when the data is not current, it is not displayed.
 
+The Warnings, Completed and Folder limits lists follow the daemon computer's GUI. Rows hidden there with **Clear view**
+are not listed here either (**Show cleared** brings them back in both places). Rows you have not yet read in the GUI are
+marked, and the tab and its card say how many ("Warnings (88, 3 new)"). Opening the tab in the GUI marks them read;
+looking at this page does not. Folder limits has no unread count. Without a GUI, "new" means since the daemon started.
+
 ## Good to know
 
 - The token is the only protection and travels in clear text over plain HTTP. That is fine on a trusted home network or

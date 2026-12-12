@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Iterable, Optional, Union
 from urllib.parse import parse_qs
 
-VIEWER_VERSION = "1.3"
+VIEWER_VERSION = "1.4"
 SCHEMA = 1  # the daemon's message format this viewer understands
 DEFAULT_PORT = 8888
 DEFAULT_HOST = "0.0.0.0"
@@ -78,6 +78,14 @@ def _rows(value: Any, fields: tuple[str, ...]) -> list[dict[str, Any]]:
     return [{field: _text(row.get(field)) for field in fields} for row in value[:MAX_ROWS] if isinstance(row, dict)]
 
 
+def _event_rows(value: Any) -> list[dict[str, Any]]:
+    """Like _rows for an event list, keeping its "new" flag (not yet read in the GUI; absent from older daemons)."""
+    rows = _rows(value, EVENT_FIELDS)
+    for cleaned, row in zip(rows, (row for row in value if isinstance(row, dict))):
+        cleaned["new"] = row.get("new") is True
+    return rows
+
+
 def clean_data(raw: Any) -> dict[str, Any]:
     """Validate a snapshot's data and rebuild it from the known fields only; raises ValueError when it is unusable."""
     if not isinstance(raw, dict) or not isinstance(raw.get("status"), dict) or not isinstance(raw.get("tabs"), dict):
@@ -91,7 +99,7 @@ def clean_data(raw: Any) -> dict[str, Any]:
             repo: dict[str, Any] = {field: _text(row.get(field)) for field in REPO_TEXT_FIELDS}
             repo["limit_warning"] = row.get("limit_warning") is True
             repos.append(repo)
-    tabs = {key: _rows(raw["tabs"].get(key, []), EVENT_FIELDS) for key in EVENT_TABS}
+    tabs = {key: _event_rows(raw["tabs"].get(key, [])) for key in EVENT_TABS}
     tabs["unmapped"] = _rows(raw["tabs"].get("unmapped", []), UNMAPPED_FIELDS)
     return {
         "status": {
@@ -732,6 +740,9 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--lin
 th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; }
 tbody tr:nth-child(even) { background: var(--stripe); }
 tbody tr.warn { background: var(--warnbg); }
+tbody tr.new td { font-weight: 600; }
+tbody tr.new td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.card .fresh { color: var(--accent); font-weight: 600; }
 td.message { white-space: pre-wrap; word-break: break-word; min-width: 260px; }
 td.nowrap { white-space: nowrap; }
 .empty { padding: 24px; text-align: center; color: var(--muted); }
@@ -826,12 +837,18 @@ function renderRejected(list) {
   box.appendChild(panel);
 }
 
+function newCount(data, key) {
+  // Rows not yet read in the GUI (only the event lists carry the flag).
+  return (data.tabs[key] || []).filter((r) => r.new).length;
+}
+
 function buildNav(data) {
   // The tab buttons are rebuilt only when their text changes, and the filter box is never rebuilt:
   // otherwise it would lose the focus every refresh while someone types in it.
   const labels = TABS.map(([key, title]) => {
     const count = data ? (key === "mappings" ? data.repos.length : data.tabs[key] ? data.tabs[key].length : 0) : 0;
-    return key !== "overview" && count ? title + " (" + count + ")" : title;
+    const fresh = data && key !== "mappings" ? newCount(data, key) : 0;
+    return key !== "overview" && count ? title + " (" + count + (fresh ? ", " + fresh + " new" : "") + ")" : title;
   });
   const wanted = JSON.stringify([tab, labels]);
   if (wanted !== navKey) {
@@ -876,11 +893,12 @@ function renderOverview(daemon, data) {
   doing.appendChild(c2);
   doing.appendChild(card("Working on", status.progress || "Nothing right now")[0]);
   doing.appendChild(card("Queue", status.queue || "—")[0]);
-  const counts = [
-    ["Warnings", data.tabs.warnings.length], ["Completed", data.tabs.completed.length],
-    ["Folder limits", data.tabs.limits.length], ["Unmapped", data.tabs.unmapped.length],
-  ];
-  for (const [title, value] of counts) lists.appendChild(card(title, String(value))[0]);
+  for (const [key, title] of TABS.slice(2)) {
+    const [node] = card(title, String(data.tabs[key].length));
+    const fresh = newCount(data, key);
+    if (fresh) node.appendChild(el("div", fresh + " new", "fresh"));
+    lists.appendChild(node);
+  }
   $("content").replaceChildren(doing, lists);
   tickCountdown();
 }
@@ -902,7 +920,7 @@ function renderTable(data) {
   table.appendChild(el("thead")).appendChild(head);
   const body = el("tbody");
   for (const row of shown) {
-    const tr = el("tr", null, row.limit_warning ? "warn" : "");
+    const tr = el("tr", null, row.limit_warning ? "warn" : row.new ? "new" : "");
     for (const [key] of columns) {
       let value = row[key];
       if (key === "limit" && row.limit_warning) value = "⚠ " + value;
@@ -917,7 +935,7 @@ function renderTable(data) {
 
 function renderContent(data) {
   if (!data) { $("content").replaceChildren(); drawn = ""; return; }
-  const key = JSON.stringify([tab, filter, tab === "overview" ? data.status : tab === "mappings" ? data.repos : data.tabs[tab]]);
+  const key = JSON.stringify([tab, filter, tab === "overview" ? [data.status, data.repos.length, data.tabs] : tab === "mappings" ? data.repos : data.tabs[tab]]);
   if (key === drawn) return;
   drawn = key;
   const daemon = current();

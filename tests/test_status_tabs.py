@@ -629,13 +629,57 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(reopened.model.title("warnings"), "Warnings")  # what was cleared counts as read
         self.assertFalse(reopened.show_cleared("warnings"))  # nothing hidden any more
 
+    def viewer_feed(self) -> gui_data.StatusFeed:
+        return gui_data.StatusFeed(
+            store=gui_data.ConfigSeenStore(read_only=True),
+            cleared_store=gui_data.ConfigSeenStore(gui_data.STATUS_CLEARED_SECTION, read_only=True),
+            follow_marks=True,
+        )
+
+    def test_a_following_feed_takes_over_marks_the_gui_sets_later_and_writes_none(self) -> None:
+        self.event("WARNING", "API", "old")
+        gui = self.cleared_feed()
+        gui.refresh()
+        viewer = self.viewer_feed()
+        viewer.refresh()
+
+        self.event("WARNING", "API", "new")
+        gui.refresh()
+        viewer.refresh()
+        self.assertEqual([row.message for row in viewer.model.unread_rows("warnings")], ["new"])
+
+        gui.model.mark_read("warnings")  # only config.json changes, not state.db
+        viewer.refresh()
+        self.assertEqual((viewer.model.unread("warnings"), len(viewer.model.rows("warnings"))), (0, 2))
+
+        gui.hide_tab("warnings")
+        self.assertIn("warnings", viewer.refresh())
+        self.assertEqual(viewer.model.rows("warnings"), [])
+
+        self.event("WARNING", "API", "after clearing")
+        viewer.refresh()
+        self.assertEqual([row.message for row in viewer.model.rows("warnings")], ["after clearing"])
+
+        gui.show_cleared("warnings")
+        viewer.refresh()
+        self.assertEqual(len(viewer.model.rows("warnings")), 3)
+
+    def test_a_following_feed_leaves_config_json_alone(self) -> None:
+        self.event("WARNING", "API", "w")
+        with mock.patch.object(config_manager, "set_config_values") as write:
+            viewer = self.viewer_feed()
+            viewer.refresh()
+            viewer.model.mark_read("warnings")
+            viewer.hide_tab("warnings")
+        write.assert_not_called()
+
     def test_a_feed_without_a_cleared_store_lists_everything(self) -> None:
         self.event("WARNING", "API", "old")
         self.cleared_feed().refresh()
         hiding = self.cleared_feed()
         hiding.refresh()
         hiding.hide_tab("warnings")
-        viewer_like = gui_data.StatusFeed()  # the web viewer's feed: no Clear view marks
+        viewer_like = gui_data.StatusFeed()
         viewer_like.refresh()
         self.assertEqual(len(viewer_like.model.rows("warnings")), 1)
 

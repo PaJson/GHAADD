@@ -13,7 +13,8 @@ with "Completed (1230)".
 
 "Clear view" hides a tab's rows without deleting anything (2.20.0): the tab remembers the newest event id it
 hid (config.json gui.status_tabs_cleared) and from then on lists only newer events; "Show cleared" forgets
-the mark. The events stay in state.db for the CLI, the viewer and later look-ups.
+the mark. The events stay in state.db for the CLI and later look-ups. The web viewer's model follows both kinds
+of mark (`follow_marks`): it re-reads them at every refresh and never writes them.
 
 Nothing here touches Tk, SQLite or files: the data comes in through injected
 callables, which keeps it testable.
@@ -266,10 +267,12 @@ class StatusTabsModel:
         limit: int = DEFAULT_ROW_LIMIT,
         existing_ids: Optional[Callable[[list[int]], set[int]]] = None,
         cleared_store: Optional[SeenStore] = None,
+        follow_marks: bool = False,
     ) -> None:
         """Wire the model to its data sources (fetch functions, read-mark store, repo names), all injectable for tests.
 
         `cleared_store` keeps the "Clear view" marks; without one a clear lasts only while the model lives.
+        `follow_marks` re-reads both stores at every refresh, for a model that shows marks another process sets.
         """
         self._defs = {tab.key: tab for tab in defs}
         self._fetch = fetch
@@ -282,6 +285,7 @@ class StatusTabsModel:
         self._seen: dict[str, int] = {}
         self._cleared_store = cleared_store
         self._cleared: dict[str, int] = {}  # per tab: events up to this id are hidden ("Clear view")
+        self._follow_marks = follow_marks
         self._started = False
 
     @property
@@ -291,10 +295,12 @@ class StatusTabsModel:
 
     def refresh(self) -> set[str]:
         """Pull events that arrived since the last call; return the keys of tabs whose rows changed."""
+        changed: set[str] = set()
         if not self._started:
             self._start()
+        elif self._follow_marks:
+            changed = self._reload_marks()
         known = self._known_repos()
-        changed: set[str] = set()
         for key, state in self._states.items():
             if self._existing_ids is not None and state.rows:
                 alive = self._existing_ids([row.id for row in state.rows])  # the daemon or the CLI may have deleted some
@@ -422,12 +428,40 @@ class StatusTabsModel:
                 dirty = True
         if dirty:
             self._store.save(dict(self._seen))
-        if self._cleared_store is not None:
-            loaded = self._cleared_store.load()
-            self._cleared = {
-                key: int(value) for key, value in loaded.items()
-                if key in self._states and isinstance(value, int) and 0 < value <= newest  # above = the table was reset
-            }
+        self._cleared = self._load_cleared(newest)
+
+    def _load_cleared(self, newest: int) -> dict[str, int]:
+        """Return the stored Clear view marks that still apply; `newest` is the highest event id there is."""
+        if self._cleared_store is None:
+            return {}
+        return {
+            key: int(value) for key, value in self._cleared_store.load().items()
+            if key in self._states and isinstance(value, int) and 0 < value <= newest  # above = the table was reset
+        }
+
+    def _reload_marks(self) -> set[str]:
+        """Take over marks set since the last look; return the tabs whose rows that changed.
+
+        A tab without a stored read mark keeps the one it started with.
+        """
+        for key, value in self._store.load().items():
+            if key in self._states and isinstance(value, int):
+                self._seen[key] = value
+        cleared = self._load_cleared(self._fetch_max_id())
+        changed: set[str] = set()
+        for key, state in self._states.items():
+            old, new = self._cleared.get(key, 0), cleared.get(key, 0)
+            if new == old:
+                continue
+            if new < old:  # "Show cleared": load the tab again from the start
+                state.rows, state.newest_id = [], None
+            else:
+                state.rows = [row for row in state.rows if row.id > new]
+                if state.newest_id is not None:
+                    state.newest_id = max(state.newest_id, new)
+            changed.add(key)
+        self._cleared = cleared
+        return changed
 
     def _save_cleared(self) -> None:
         """Store the Clear view marks (all tabs; 0 = nothing hidden)."""

@@ -233,7 +233,8 @@ CONTROL_HELP = {
                 "(usually a text editor).",
     "clear_tab": "Empty this tab: from now on it lists only what happens after this click. Nothing is deleted: "
                  "the events stay in the database (python main.py --lifecycle-log shows them), "
-                 "and \"Show cleared\" brings them back.",
+                 "and \"Show cleared\" brings them back. "
+                 "The web viewer follows.",
     "database": "See what state.db holds and forget a period of history (a cut-off date, a period in the middle, "
                 "or everything). Pending jobs are always kept; the daemon must be stopped to purge.",
     "database_purge": "Forget the ticked data of the period: back up (when ticked), delete, empty the mapping.json "

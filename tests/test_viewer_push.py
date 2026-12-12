@@ -115,6 +115,9 @@ def _repo_row(**changes: Any) -> RepoRow:
 class FakeModel:
     event_tab_keys = ["warnings", "completed", "limits"]
 
+    def unread_rows(self, key: str) -> list[StatusRow]:
+        return self.rows(key) if key == "warnings" else []
+
     def rows(self, key: str) -> list[StatusRow]:
         if key == "warnings":
             return [StatusRow(7, "2026-10-09 10:01:00", "cli/cli", "API", r"Could not write D:\GitHub\cli\x.zip for cli/cli")]
@@ -127,7 +130,7 @@ class FakeModel:
 
 
 class FakeFeed:
-    def __init__(self, store: Any = None) -> None:
+    def __init__(self, **options: Any) -> None:
         self.model = FakeModel()
         self.refreshed = 0
 
@@ -165,6 +168,11 @@ class SnapshotBuilderTests(unittest.TestCase):
         self.assertTrue(snapshot["repos"][1]["limit_warning"])
         self.assertEqual(set(snapshot["tabs"]), {"warnings", "completed", "limits", "unmapped"})
         self.assertEqual(snapshot["tabs"]["unmapped"], [{"repo": "new/tool", "folder": "tool", "time": "2026-10-08 09:00"}])
+
+    def test_unread_rows_are_marked_new(self) -> None:
+        tabs = self.build()["tabs"]
+        self.assertIs(tabs["warnings"][0]["new"], True)
+        self.assertIs(tabs["completed"][0]["new"], False)
 
     def test_no_path_leaves_the_machine(self) -> None:
         snapshot = self.build()

@@ -247,9 +247,10 @@ STATUS_REFRESH_MAX_AGE_SECONDS = 30.0
 class ConfigSeenStore:
     """Per-tab event ids kept in config.json (GUI-side only): the read marks, or with a section the Clear view marks."""
 
-    def __init__(self, section: str = STATUS_SEEN_SECTION) -> None:
-        """Use the given "gui.<name>" section of config.json."""
+    def __init__(self, section: str = STATUS_SEEN_SECTION, read_only: bool = False) -> None:
+        """Use the given "gui.<name>" section of config.json; a read-only store never writes it."""
         self._section = section
+        self._read_only = read_only
 
     def load(self) -> dict[str, int]:
         """Return the remembered event id per tab from config.json (empty when none)."""
@@ -261,6 +262,8 @@ class ConfigSeenStore:
 
     def save(self, seen: dict[str, int]) -> None:
         """Store the ids in config.json; a failure only means the marks are forgotten."""
+        if self._read_only:
+            return
         try:
             config_manager.set_config_values({f"{self._section}.{key}": value for key, value in seen.items()})
         except (config_manager.ConfigLockTimeout, config_manager.ConfigUnreadableError, OSError):
@@ -280,10 +283,12 @@ class StatusFeed:
         store: Optional[status_tabs.SeenStore] = None,
         clock: Callable[[], float] = time.monotonic,
         cleared_store: Optional[status_tabs.SeenStore] = None,
+        follow_marks: bool = False,
     ) -> None:
         """Set up the status tabs feed: tab definitions, the read-mark store and the mapping cache.
 
-        `cleared_store` keeps the Clear view marks: the GUI passes the config.json one, the viewer none (it lists all).
+        `cleared_store` keeps the Clear view marks. `follow_marks` is for the web viewer: it takes over marks the
+        GUI sets later, so a changed config.json counts as a change too.
         """
         self._clock = clock
         self._mapping_cache: StatCache[dict[str, list[dict[str, Any]]]] = StatCache(
@@ -300,12 +305,17 @@ class StatusFeed:
             known_repos=self._known_repos,
             existing_ids=self._existing_ids,
             cleared_store=cleared_store,
+            follow_marks=follow_marks,
         )
+        self._follow_marks = follow_marks
         self.defs = defs
 
     def refresh(self) -> set[str]:
         """Update the event rows if the database changed; returns the keys of tabs that got new rows."""
-        signature = file_signature(_state_db_files())
+        files = _state_db_files()
+        if self._follow_marks:
+            files = [*files, config_manager._config_file_path()]
+        signature = file_signature(files)
         now = self._clock()
         if (
             self._signature is not None
