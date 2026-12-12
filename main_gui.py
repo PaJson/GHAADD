@@ -5123,6 +5123,10 @@ class MainWindow(tk.Tk):
                     elif action == gui_tray.ACTION_START:
                         if not self._snapshot.running:
                             self._on_start()
+                    elif action == gui_tray.ACTION_STOP:
+                        if self._snapshot.running:
+                            self._show_from_tray()  # the confirmation must be seen, not hidden with the window
+                            self._on_stop()
                     elif action == gui_tray.ACTION_POLL:
                         self._on_poll_now()
                     elif action == gui_tray.ACTION_SINGLE:

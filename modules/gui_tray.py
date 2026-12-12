@@ -33,6 +33,7 @@ ATTENTION_COLOR = "#d32f2f"  # the red dot: something unread needs a look
 ACTION_SHOW = "show"  # bring the window forward (left click on the icon); never hides it
 ACTION_TOGGLE = "toggle"  # show the window if it is hidden, hide it if it is open
 ACTION_START = "start"
+ACTION_STOP = "stop"
 ACTION_POLL = "poll"
 ACTION_SINGLE = "single"
 ACTION_PAUSE = "pause"
@@ -300,6 +301,11 @@ class MenuState:
         return not self.daemon_running
 
     @property
+    def can_stop(self) -> bool:
+        """Stop daemon takes the place of Start daemon while a daemon runs."""
+        return self.daemon_running
+
+    @property
     def can_poll(self) -> bool:
         """Poll now is offered while a daemon runs."""
         return self.daemon_running  # also while paused: it polls once and stays paused
@@ -359,6 +365,9 @@ class TrayIcon:
                 ),
                 pystray.MenuItem(
                     "Start daemon", lambda *_: self._actions.put(ACTION_START), visible=_dynamic(lambda _item: self._menu_state.can_start)
+                ),
+                pystray.MenuItem(
+                    "Stop daemon", lambda *_: self._actions.put(ACTION_STOP), visible=_dynamic(lambda _item: self._menu_state.can_stop)
                 ),
                 pystray.MenuItem(
                     "Poll now", lambda *_: self._actions.put(ACTION_POLL), enabled=_dynamic(lambda _item: self._menu_state.can_poll)
