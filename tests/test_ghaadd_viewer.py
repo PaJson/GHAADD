@@ -91,6 +91,13 @@ class StoreTests(unittest.TestCase):
         self.assertNotIn("extra", daemon["data"]["tabs"]["warnings"][0])
         self.assertIs(daemon["data"]["repos"][0]["limit_warning"], True)
 
+    def test_the_new_flag_is_kept_and_defaults_to_false(self) -> None:
+        payload = message()
+        row = {"time": "t", "repo": "r", "kind": "k", "message": "m"}
+        payload["data"]["tabs"]["warnings"] = ["junk", {**row, "new": True}, {**row, "new": "yes"}, row]
+        quiet(self.store, payload)
+        self.assertEqual([item["new"] for item in self.only()["data"]["tabs"]["warnings"]], [True, False, False])
+
     def test_the_countdown_uses_the_daemons_own_clock_and_runs_down(self) -> None:
         quiet(self.store, message(sent_at=5000.0))  # next poll at 5300 on the daemon's clock: 300 s later
         self.assertEqual(self.only()["data"]["status"]["next_poll_in"], 300.0)

@@ -68,17 +68,6 @@ def redact_paths(text: str) -> str:
     return _PATH_PATTERN.sub("<path>", text or "")
 
 
-class _NullSeenStore:
-    """A read-mark store that remembers nothing: pushing must not write the GUI's read marks into config.json."""
-
-    def load(self) -> dict[str, int]:
-        """Nothing is remembered."""
-        return {}
-
-    def save(self, seen: dict[str, int]) -> None:
-        """Nothing is stored."""
-
-
 class SnapshotSource(Protocol):
     """Anything that can produce a snapshot (the real builder, or a fake in the tests)."""
 
@@ -91,7 +80,12 @@ class SnapshotBuilder:
     def __init__(self, status_reader: Callable[[], Any] = daemon_lock.read_published_status) -> None:
         """Create the builder; `status_reader` returns the daemon status dict (injectable for tests)."""
         self._status_reader = status_reader
-        self._feed = gui_data.StatusFeed(store=_NullSeenStore())
+        # The GUI's read and Clear view marks, followed but never written: pushing must not change config.json.
+        self._feed = gui_data.StatusFeed(
+            store=gui_data.ConfigSeenStore(read_only=True),
+            cleared_store=gui_data.ConfigSeenStore(gui_data.STATUS_CLEARED_SECTION, read_only=True),
+            follow_marks=True,
+        )
 
     def build(self) -> dict[str, Any]:
         """Return {"status": ..., "repos": [...], "tabs": {...}}: the Mappings rows and the status lists, path-free."""
@@ -101,13 +95,16 @@ class SnapshotBuilder:
         table = gui_data.load_repo_table()
         self._feed.refresh()
         model = self._feed.model
-        tabs: dict[str, list[dict[str, Any]]] = {
-            key: [
-                {"time": row.time, "repo": row.repo, "kind": row.kind, "message": redact_paths(row.message)}
+        tabs: dict[str, list[dict[str, Any]]] = {}
+        for key in model.event_tab_keys:
+            unread = {row.id for row in model.unread_rows(key)}
+            tabs[key] = [
+                {
+                    "time": row.time, "repo": row.repo, "kind": row.kind, "message": redact_paths(row.message),
+                    "new": row.id in unread,
+                }
                 for row in model.rows(key)
             ]
-            for key in model.event_tab_keys
-        }
         tabs["unmapped"] = [
             {"repo": row.repo, "folder": row.folder, "time": row.first_seen} for row in self._feed.unmapped()
         ]
