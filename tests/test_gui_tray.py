@@ -308,12 +308,14 @@ class MenuStateTests(unittest.TestCase):
     def test_nothing_to_poll_or_pause_without_a_daemon(self) -> None:
         state = gui_tray.MenuState(window_visible=True, daemon_running=False, daemon_paused=False)
         self.assertTrue(state.can_start)
+        self.assertFalse(state.can_stop)
         self.assertFalse(state.can_poll)
         self.assertFalse(state.can_pause)
 
     def test_a_running_daemon_can_be_polled_and_paused(self) -> None:
         state = gui_tray.MenuState(True, True, False)
         self.assertFalse(state.can_start)
+        self.assertTrue(state.can_stop)
         self.assertTrue(state.can_poll)
         self.assertTrue(state.can_pause)
 
