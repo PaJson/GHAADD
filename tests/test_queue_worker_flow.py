@@ -246,6 +246,7 @@ class IngestTests(WorkerTestCase):
         self.notifications = [notification()]
         self.ingest()
         self.assertEqual(self.calls["complete"], [working_dir])  # the finished files are not abandoned
+        self.assertEqual(len(self.calls["completed_logs"]), 1)  # and the GUI's Completed tab lists them
         self.assertEqual(self.row(old)["last_result"], "SUPERSEDED_REPLACED_BY_NEW_NOTIFICATION_FINALIZED")
         self.assertIn("SUPERSEDE_FINALIZE", self.warning_kinds())
 
@@ -742,10 +743,6 @@ class FinalizeStagedFolderTests(WorkerTestCase):
         self.assertIsNone(self.quietly(queue_worker._finalize_staged_release_folder, None, REPO, "v1"))
         self.assertIsNone(self.quietly(queue_worker._finalize_staged_release_folder, "", REPO, "v1"))
         self.assertEqual(self.calls["complete"], [])
-
-    def test_the_completed_log_can_be_left_out(self) -> None:
-        self.quietly(queue_worker._finalize_staged_release_folder, self.staged_dir(), REPO, "v1", None, False)
-        self.assertEqual(self.calls["completed_logs"], [])
 
     def test_a_failed_move_is_reported_and_returns_nothing(self) -> None:
         with mock.patch.object(queue_worker, "move_processing_folder_to_complete", side_effect=OSError("disk full")):
