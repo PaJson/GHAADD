@@ -9,6 +9,7 @@ From a notification email to a finished release folder.
 ## Queue worker
 
 - `modules/queue_worker.py`: Core processing daemon engine executing jobs via `PENDING`, `COMPLETED`, `FAILED`, or `SUPERSEDED` lifecycles.
+- A fully staged job that a newer notification supersedes is finalized like any other: it gets a `COMPLETED_MOVE` event (so it shows in the Completed tab) plus a `SUPERSEDE_FINALIZE` warning that says why it was finalized by the replacement.
 - When a job's folder is finalized (`_finalize_staged_release_folder(connection=, job_id=)`, all four finalize paths) `_record_folder_size` measures it (`asset_downloader.measure_folder`) and ADDS it to `job_queue.folder_bytes` / `folder_files` (`db_manager.add_job_folder_size`, additive because a job can have a quarantined Partial folder as well as its finished one: both are measured after their move; NULL = jobs from before 2.4 or never moved; a failure is a `FOLDER_SIZE` warning, a dry run records nothing).
 - `--purge-jobs` copies the measured sizes of the rows it deletes into the `job_size_archive` table first (`db_manager._archive_job_sizes`), and `get_job_folder_sizes` returns rows and archive together, so Stats data volumes survive a purge.
 - Measuring is the daemon's job, never the GUI's.

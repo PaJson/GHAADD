@@ -77,7 +77,6 @@ def _finalize_staged_release_folder(
     repo: Optional[str] = None,
     tag: Optional[str] = None,
     commit: Optional[str] = None,
-    write_complete_log: bool = True,
     connection: Optional[sqlite3.Connection] = None,
     job_id: Optional[int] = None,
     total_items: Optional[int] = None,
@@ -103,7 +102,7 @@ def _finalize_staged_release_folder(
         _record_folder_size(connection, job_id, done_dir, repo=repo, tag=tag)
         if repo:
             mark_repository_finalized(repo, file_count=total_items)
-        if write_complete_log and repo and tag:
+        if repo and tag:
             log_completed_move(repo, tag, commit, done_dir, file_count=total_items)
 
     return done_dir
@@ -361,7 +360,6 @@ def _handle_superseded_pending_job_artifacts(
         repo=repo,
         tag=tag,
         commit=row["expected_commit"],
-        write_complete_log=False,
         connection=connection,
         job_id=job_id,
         total_items=total_items,
