@@ -1,6 +1,6 @@
 # GHAADD
 
-GHAADD (GitHub Asset Downloader Daemon) watches a Gmail folder for GitHub release notifications and downloads the release assets. A CLI daemon (`main.py`), a Tkinter GUI (`main_gui.py`) and an optional read-only web viewer (`viewer/`).
+GHAADD (GitHub Automatic Asset Downloader Daemon) watches a Gmail folder for GitHub release notifications and downloads the release assets. A CLI daemon (`main.py`), a Tkinter GUI (`main_gui.py`) and an optional read-only web viewer (`viewer/`).
 
 > This file is versioned with the code (project memory for Claude Code and an architecture overview for contributors). Keep personal paths and secrets out of it.
 
