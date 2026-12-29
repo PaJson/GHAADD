@@ -1,5 +1,6 @@
 """The folder-limit check over many repositories: one read of mapping.json and state.db per check (A), and the
-after-every-poll recheck of only the repositories whose limit settings changed (D).
+after-every-poll recheck of only the repositories whose limit settings changed (D), and the recount for
+repositories sharing a folder after a move.
 
 Everything runs in a temporary folder. Run from the project root: python -m unittest discover -s tests -t .
 """
@@ -218,6 +219,64 @@ class ChangedSettingsTests(FolderLimitTestCase):
             self.entries.append({"repository": f"o/more{index}", "limit": 0})
         self.save_mapping()
         self.assertIn("and 2 more.", self.recheck()[1])
+
+
+class SharedFolderCountTests(FolderLimitTestCase):
+    """app0 and app1 share the folder App0 (3 releases); app2 has its own."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.entries[1]["folder"] = "App0"
+        self.save_mapping()
+        self.quietly(asset_downloader.check_folder_limits)
+
+    def finalize(self, repo: str) -> None:
+        working_dir = os.path.join(self.root, "GHAADD", "Processing", "staged", "Release", "d")
+        os.makedirs(working_dir)
+        folders = {"ghaadd_root": "GHAADD", "processing": "Processing", "complete": "Complete", "partial": "Partial"}
+        with mock.patch.object(asset_downloader, "get_folder_settings", return_value=folders):
+            target = self.quietly(asset_downloader.move_processing_folder_to_complete, working_dir, repo)
+        self.assertEqual(target, os.path.join(self.destination, "App0", "Release", "d"))
+
+    def test_a_finalized_release_updates_every_repository_of_the_folder(self) -> None:
+        self.finalize("o/app0")
+        self.assertEqual(self.counts(), {"o/app0": 4, "o/app1": 4, "o/app2": 3})
+
+    def test_a_deferred_move_updates_every_repository_of_the_folder(self) -> None:
+        folders = {"ghaadd_root": "GHAADD", "processing": "Processing", "complete": "Complete", "partial": "Partial"}
+        parent = asset_downloader._build_repo_parent_folder("o/app1")
+        os.makedirs(os.path.join(self.root, "GHAADD", "Complete", parent, "Release", "d"))
+        with mock.patch.object(asset_downloader, "get_folder_settings", return_value=folders), \
+                mock.patch.object(asset_downloader, "get_all_download_dirs", return_value=[self.root]):
+            self.quietly(asset_downloader.move_complete_folders_to_mapped_destinations)
+        self.assertEqual(self.counts(), {"o/app0": 4, "o/app1": 4, "o/app2": 3})
+
+    def test_only_the_finalized_repository_warns(self) -> None:
+        self.entries[0]["limit"] = self.entries[1]["limit"] = 3
+        self.save_mapping()
+        self.finalize("o/app0")
+        self.assertEqual(self.warned(), {"o/app0"})
+        self.assertEqual(self.counts()["o/app1"], 4)
+        self.assertEqual(self.quietly(asset_downloader.check_folder_limits), 1)  # the full check adds the other
+        self.assertEqual(self.warned(), {"o/app0", "o/app1"})
+
+    def test_each_repository_keeps_its_own_counted_folders(self) -> None:
+        self.entries[1]["limit_folders"] = ["Nightly"]
+        self.save_mapping()
+        self.finalize("o/app0")
+        self.assertEqual(self.counts(), {"o/app0": 4, "o/app1": 0, "o/app2": 3})
+
+    def test_a_repository_without_a_limit_gets_no_count(self) -> None:
+        self.entries[1]["limit"] = 0
+        self.save_mapping()
+        self.quietly(asset_downloader.check_folder_limits)
+        self.finalize("o/app0")
+        self.assertNotIn("o/app1", self.counts())
+
+    def test_a_failed_recount_does_not_fail_the_move(self) -> None:
+        with mock.patch.object(asset_downloader, "load_mapping", side_effect=OSError("locked")):
+            self.finalize("o/app0")
+        self.assertEqual(self.counts()["o/app0"], 4)
 
 
 if __name__ == "__main__":

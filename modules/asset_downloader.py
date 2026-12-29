@@ -117,6 +117,30 @@ def _sanitize_folder_path(folder: str) -> str:
     return os.path.join(*sanitized_parts)
 
 
+def _mapped_directories(repo: str, entry: dict[str, Any]) -> Optional[tuple[str, str]]:
+    """Return (destination root, the repository's folder in it) from its mapping entry; None without a destination.
+
+    Only builds the paths: the disk is not touched, so a sleeping or missing drive costs nothing.
+    """
+    destination = str(entry.get("destination") or "").strip()
+    if not destination:
+        return None
+    destination_root = os.path.normpath(os.path.expanduser(os.path.expandvars(destination)))
+
+    folder = str(entry.get("folder") or "").strip()
+    if not folder:
+        folder = build_default_folder(repo)
+    folder = sanitize_folder_name(folder) or _build_repo_parent_folder(repo)
+    base_dir = os.path.join(destination_root, folder)
+
+    subfolder = str(entry.get("subfolder") or "").strip()
+    if subfolder:
+        sanitized_folder_path = _sanitize_folder_path(subfolder)
+        if sanitized_folder_path:
+            base_dir = os.path.join(base_dir, sanitized_folder_path)
+    return destination_root, base_dir
+
+
 def _resolve_finalized_base_directory(
     repo: Optional[str],
     default_complete_dir: str,
@@ -134,32 +158,17 @@ def _resolve_finalized_base_directory(
     if not isinstance(mapping_entry, dict):
         return default_complete_dir, False, None
 
-    destination = str(mapping_entry.get("destination") or "").strip()
-    if not destination:
+    directories = _mapped_directories(normalized_repo, mapping_entry)
+    if directories is None:
         return default_complete_dir, False, None
 
-    destination_root = os.path.normpath(
-        os.path.expanduser(os.path.expandvars(destination))
-    )
+    destination_root, base_dir = directories
     if not os.path.isdir(destination_root):
         warning_text = (
             "Mapped destination root does not exist; "
             f"falling back to Complete for {normalized_repo}: {destination_root}"
         )
         return default_complete_dir, False, warning_text
-
-    folder = str(mapping_entry.get("folder") or "").strip()
-    if not folder:
-        folder = build_default_folder(normalized_repo)
-    folder = sanitize_folder_name(folder) or _build_repo_parent_folder(normalized_repo)
-
-    base_dir = os.path.join(destination_root, folder)
-
-    subfolder = str(mapping_entry.get("subfolder") or "").strip()
-    if subfolder:
-        sanitized_folder_path = _sanitize_folder_path(subfolder)
-        if sanitized_folder_path:
-            base_dir = os.path.join(base_dir, sanitized_folder_path)
 
     return base_dir, True, None
 
@@ -421,6 +430,31 @@ def _record_folder_count(repo: Optional[str], count: Optional[int]) -> None:
     finally:
         if connection is not None:
             connection.close()
+
+
+def _refresh_shared_folder_counts(repo: Optional[str], repo_destination_root: str) -> None:
+    """Recount for the other repositories that use the folder `repo` just got a release in; never raises.
+
+    Matches on the folder path, not on `shared_destination`. Counts only: a warning per sharing repository for
+    one release would be noise, so theirs are left to the full check.
+    """
+    try:
+        entries = load_mapping().get("repositories", [])
+        batch = _FolderLimitBatch(entries)
+        own_name = str(repo or "").strip().lower()
+        shared_path = os.path.normcase(os.path.normpath(repo_destination_root))
+        for entry in entries:
+            name = str(entry.get("repository") or "").strip()
+            if not name or name.lower() == own_name or batch.limit(name) <= 0:
+                continue
+            directories = _mapped_directories(name, entry)
+            if directories is None or os.path.normcase(os.path.normpath(directories[1])) != shared_path:
+                continue
+            # Counted per repository: `limit_folders` and the queued release types can differ between them.
+            batch.record(name, _count_repository_release_folders(repo_destination_root, batch.tracked(name)))
+        batch.save()
+    except Exception as exc:  # only the Limit column: the finished move must not fail because of it
+        print(f"   ⚠️ Could not refresh the folder counts of repositories sharing this folder: {exc}")
 
 
 def _prune_folder_counts(keep_repos: list[str]) -> None:
@@ -757,6 +791,7 @@ def move_complete_folders_to_mapped_destinations() -> dict[str, int]:
                     f"{repo_name}: moved {moved_now} item(s) to '{target_repo_root}'."
                 )
                 _warn_if_destination_limit_exceeded(repo_name, target_repo_root)
+                _refresh_shared_folder_counts(repo_name, target_repo_root)
 
     print(
         "Deferred Complete->Destination move summary: "
@@ -848,6 +883,8 @@ def move_processing_folder_to_complete(working_dir: str, repo: Optional[str] = N
         repo_destination_root = os.path.join(base_destination, relative_parts[0])
 
     _warn_if_destination_limit_exceeded(repo, repo_destination_root)
+    if uses_mapping_destination:
+        _refresh_shared_folder_counts(repo, repo_destination_root)
 
     _remove_empty_processing_parents(
         start_dir=os.path.dirname(normalized_working_dir),
