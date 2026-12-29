@@ -26,6 +26,14 @@ Worth watching:
 - The Docker image build.
 - A real daemon pushing to a viewer on another machine (Debian over the LAN).
 
+## With the next `mapping.json` upgrade
+
+Rename "sanity check" to "file count": it only compares the number of files with an earlier release. Not worth a mapping upgrade of its own, so do it when `mapping.json` changes format for another reason, and then everywhere at once:
+
+- The warning type `SANITY_CHECK` becomes `FILE_COUNT` (not `FILE_CHECK`, which could mean checksums or missing files), with its message text.
+- The `sanity_check` key in `mapping.json` is migrated to the new name, with the code names, editor label, tooltip, example file, tests and docs.
+- Existing `SANITY_CHECK` rows in `state.db` and entries in `gui.silenced_warning_types` keep working: read the old name as an alias.
+
 ## Deliberately not built
 
 - Viewer control buttons, internet access or TLS, a pull mode.
