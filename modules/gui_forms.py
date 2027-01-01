@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 from urllib.parse import urlsplit
 
 from modules import config_manager, mapping_manager
@@ -441,3 +441,38 @@ def matches_terms(text: str, terms: list[str]) -> bool:
     """True when `text` contains every term (case-insensitive); no terms match everything."""
     folded = text.casefold()
     return all(term in folded for term in terms)
+
+
+# The column a table is sorted by and whether it is descending; None = the table's own order.
+SortState = Optional[tuple[str, bool]]
+
+
+def next_sort(current: SortState, key: str) -> SortState:
+    """The sort after a click on heading `key`: ascending, then descending, then the table's own order again."""
+    if current is None or current[0] != key:
+        return key, False
+    return None if current[1] else (key, True)
+
+
+def sort_heading(title: str, key: str, sort: SortState) -> str:
+    """The heading text, with an arrow when the table is sorted by this column."""
+    if sort is None or sort[0] != key:
+        return title
+    return f"{title} {'▼' if sort[1] else '▲'}"
+
+
+def _natural_key(text: str) -> list[str | int]:
+    """Split text into words and numbers, so that "v1.10" comes after "v1.9" and "12 / 15" after "8 / 16"."""
+    # The split alternates text, digits, text, ...: a position always compares text with text or number with number.
+    return [int(part) if index % 2 else part for index, part in enumerate(re.split(r"(\d+)", text.casefold()))]
+
+
+def sort_order(cells: Sequence[str], descending: bool) -> list[int]:
+    """The row indexes in sorted order, given the sorted column's cell texts; equal cells keep their order.
+
+    Empty and "-" cells come last in both directions; a warning sign in front of a cell is ignored.
+    """
+    texts = [cell.removeprefix("\u26a0").strip() for cell in cells]
+    filled = [index for index, text in enumerate(texts) if text not in ("", "-")]
+    blank = [index for index, text in enumerate(texts) if text in ("", "-")]
+    return sorted(filled, key=lambda index: _natural_key(texts[index]), reverse=descending) + blank

@@ -689,6 +689,7 @@ class MappingsTab(ttk.Frame):
         self._column_widths: tuple[int, ...] = ()  # widths the current ellipsis fit was computed for
         self._measure_cache: dict[str, int] = {}
         self._tip_cell: Optional[tuple[str, str]] = None
+        self._sort: gui_forms.SortState = None  # set by clicking a heading; None = most recently worked-on first
 
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
@@ -732,7 +733,7 @@ class MappingsTab(ttk.Frame):
         self.tree = ttk.Treeview(self.table_frame, columns=keys, show="headings", selectmode="browse")
         fitted = self._fitted_widths()
         for key, title, width, anchor in self.TABLE_COLUMNS:
-            self.tree.heading(key, text=title, anchor=anchor)
+            self.tree.heading(key, text=title, anchor=anchor, command=lambda key=key: self._sort_by(key))
             self.tree.column(key, width=fitted.get(key, width), minwidth=30 if key == "icon" else 40, anchor=anchor, stretch=key in self.STRETCH_COLUMNS)
         self.tree.grid(row=0, column=0, sticky="nsew")
         yscroll = ttk.Scrollbar(self.table_frame, orient="vertical", command=self.tree.yview)
@@ -1084,9 +1085,27 @@ class MappingsTab(ttk.Frame):
             return False
         return repo_overview.show_matches(row, self.show_var.get())
 
+    def _sort_by(self, key: str) -> None:
+        """A click on a heading: sort by that column (ascending, descending, then the default order again)."""
+        self._sort = gui_forms.next_sort(self._sort, key)
+        for column, title, *_ in self.TABLE_COLUMNS:
+            self.tree.heading(column, text=gui_forms.sort_heading(title, column, self._sort))
+        self._render_rows()
+
+    def _sorted_rows(self, rows: list[repo_overview.RepoRow]) -> list[repo_overview.RepoRow]:
+        """Return the rows in the order of the clicked heading (unchanged when there is none)."""
+        if self._sort is None:
+            return rows
+        key, descending = self._sort
+        if key == "icon":  # by status, not by the icon character
+            cells = [str(repo_overview.STATUS_ORDER.index(row.status)) for row in rows]
+        else:
+            cells = [self._cell_text(row, key) for row in rows]
+        return [rows[index] for index in gui_forms.sort_order(cells, descending)]
+
     def _render_rows(self) -> None:
-        """Update the tree in place (no flicker, selection kept) to match the filtered rows."""
-        visible = [row for row in self._table.rows if self._matches(row)]
+        """Update the tree in place (no flicker, selection kept) to match the filtered and sorted rows."""
+        visible = self._sorted_rows([row for row in self._table.rows if self._matches(row)])
         wanted = [row.repo for row in visible]
         self._rendering = True
         try:
@@ -1707,6 +1726,7 @@ class StatusTab(ttk.Frame):
         self._highlight_after: Optional[int] = None
         self._flag_rule: Optional[Callable[[str], bool]] = None
         self._fit_job: Optional[str] = None
+        self._sort: gui_forms.SortState = None  # set by clicking a heading; None = the order the rows arrived in
         self._tip_cell: Optional[tuple[str, str]] = None
         self._measure_cache: dict[str, int] = {}
         self._column_widths: tuple[int, ...] = ()
@@ -1724,7 +1744,7 @@ class StatusTab(ttk.Frame):
         keys = [column[0] for column in columns]
         self.tree = ttk.Treeview(self, columns=keys, show="headings", selectmode="browse")
         for key, heading, width, anchor, stretch in columns:
-            self.tree.heading(key, text=heading, anchor=anchor)
+            self.tree.heading(key, text=heading, anchor=anchor, command=lambda key=key: self._sort_by(key))
             self.tree.column(key, width=width, minwidth=40, anchor=anchor, stretch=stretch)
         self.tree.tag_configure("odd", background=COLOR_STRIPE)
         bold = tkfont.nametofont("TkDefaultFont").copy()
@@ -1783,7 +1803,7 @@ class StatusTab(ttk.Frame):
         self.tree.bind("<<TreeviewSelect>>", self._show_detail)
         self.tree.bind("<<TreeviewSelect>>", lambda _event: self._update_open_folder_button(), add="+")
         self.tree.bind("<Double-1>", self._on_double_click)
-        self.tree.bind("<Return>", self._on_double_click)
+        self.tree.bind("<Return>", lambda _event: self._open_selected())
         self.tree.bind("<Motion>", self._on_motion)
         self.tree.bind("<Leave>", lambda _event: self._hide_tip())
         self.tree.bind("<ButtonPress>", lambda _event: self._hide_tip())
@@ -1872,20 +1892,37 @@ class StatusTab(ttk.Frame):
         self._highlight_after = highlight_after
         self._apply_filter()
 
+    def _sort_by(self, key: str) -> None:
+        """A click on a heading: sort by that column (ascending, descending, then the default order again)."""
+        self._sort = gui_forms.next_sort(self._sort, key)
+        for column, heading, *_ in self._columns:
+            self.tree.heading(column, text=gui_forms.sort_heading(heading, column, self._sort))
+        self._apply_filter()
+
     def _apply_filter(self) -> None:
-        """Keep the rows that contain the filter text in any cell (the row lists stay index-aligned)."""
+        """Keep the rows that contain the filter text in any cell, sorted (the row lists stay index-aligned)."""
+        selected_id = self._selected_id()  # before the lists change: the selection is a position in the old ones
         terms = gui_forms.filter_terms(self.filter_var.get())
         if terms:
             keep = [i for i, row in enumerate(self._all_rows) if gui_forms.matches_terms(" ".join(row), terms)]
         else:
             keep = list(range(len(self._all_rows)))
+        if self._sort is not None:
+            key, descending = self._sort
+            column = [name for name, *_ in self._columns].index(key)
+            keep = [keep[i] for i in gui_forms.sort_order([self._all_rows[i][column] for i in keep], descending)]
         self._rows = [self._all_rows[i] for i in keep]
         self._shown = [self._all_shown[i] for i in keep]
         self._repos = [self._all_repos[i] for i in keep]
         self._ids = [self._all_ids[i] for i in keep]
         filtered_out = bool(self._all_rows) and not self._rows
         self.empty_label.configure(text="No rows match the filter." if filtered_out else self._empty_text)
-        self._render()
+        self._render(selected_id)
+
+    def _selected_id(self) -> Optional[int]:
+        """Return the event id of the selected row, or None."""
+        index = self._selected_index()
+        return self._ids[index] if index is not None and index < len(self._ids) else None
 
     def set_highlight_after(self, highlight_after: Optional[int]) -> None:
         """Set the id above which rows count as unread (shown bold); None highlights nothing."""
@@ -1900,12 +1937,12 @@ class StatusTab(ttk.Frame):
             tags.append("unread")
         return tuple(tags)
 
-    def _render(self) -> None:
-        """Redraw the table from the current rows, keeping the selection."""
+    def _render(self, selected_id: Optional[int] = None) -> None:
+        """Redraw the table from the current rows, keeping the selection (`selected_id` when the rows changed)."""
         self._column_widths = self._current_widths()
         self._hide_tip()
-        selected = self._selected_index()
-        selected_id = self._ids[selected] if selected is not None and selected < len(self._ids) else None
+        if selected_id is None:
+            selected_id = self._selected_id()
         self.tree.delete(*self.tree.get_children())
         for index, row in enumerate(self._shown):
             self.tree.insert(
@@ -2026,8 +2063,13 @@ class StatusTab(ttk.Frame):
         if repo:
             self._open_folder(repo)
 
-    def _on_double_click(self, _event: object = None) -> None:
-        """Jump to the double-clicked row's repository in the Mappings tab."""
+    def _on_double_click(self, event: tk.Event) -> None:
+        """Open the double-clicked row; two quick clicks on a heading only sort."""
+        if self.tree.identify_row(event.y):  # "" on the column headings and empty space
+            self._open_selected()
+
+    def _open_selected(self) -> None:
+        """Jump to the selected row's repository in the Mappings tab."""
         selection = self.tree.selection()
         if selection:
             repo = self._repos[int(selection[0])]

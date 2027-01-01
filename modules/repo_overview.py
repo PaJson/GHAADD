@@ -22,6 +22,8 @@ STATUS_FAILED = "Failed"
 # "Running" needs a signal that is not in job_queue (the daemon does not record
 # the job in progress); the daemon publishes it in its status file (daemon_lock.publishing_current_job).
 STATUS_RUNNING = "Running"
+# The order of the statuses when the table is sorted by its status icon: what is going on first.
+STATUS_ORDER = (STATUS_RUNNING, STATUS_QUEUED, STATUS_WAITING, STATUS_FAILED, STATUS_IDLE, STATUS_INACTIVE)
 
 NO_VALUE = "-"
 SKIPPED_MARK = "(skipped)"  # after the tag of a notification that was not downloaded because the repo is inactive

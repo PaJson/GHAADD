@@ -52,6 +52,7 @@ The Tkinter window, its tabs and dialogs, and the tray.
 
 - `modules/gui_forms.py`, `modules/gui_data.py`, `modules/repo_overview.py`: toolkit-independent GUI logic (form parsing/validation, data loading for the Mappings table incl. `db_manager.get_repo_job_summaries`, status derivation and most-recent-first ordering).
 - Tests in `tests/test_gui_logic.py`.
+- Sorting: a click on a column heading of the Mappings table or a status tab sorts by it (ascending, descending, then the table's own order again; "▲"/"▼" in the heading). `gui_forms.next_sort` / `sort_heading` / `sort_order` hold the logic: it compares the full cell texts naturally ("v1.10" after "v1.9"), empty and "-" cells are last in both directions, and the status icon column sorts by `repo_overview.STATUS_ORDER`. The sort is kept across refreshes and filtering but deliberately not saved: a new window starts in the default order. Tests: `tests/test_column_sort.py`.
 
 ## Tooltips
 
